@@ -15,6 +15,7 @@ import android.os.Process
 import io.github.mangi.eta.agent.device.AgentNotificationHistoryService
 import io.github.mangi.eta.agent.device.DeviceLocationProvider
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
+import io.github.mangi.eta.core.PlatformCompat
 import io.github.mangi.eta.data.repository.NotificationHistoryRepository
 import org.json.JSONArray
 import org.json.JSONObject
@@ -145,7 +146,7 @@ internal class AgentPersonalContextTools(private val context: Context) {
     }
 
     private fun appName(packageName: String): String = runCatching {
-        val info = context.packageManager.getApplicationInfo(packageName, PackageManager.ApplicationInfoFlags.of(0))
+        val info = PlatformCompat.applicationInfo(context.packageManager, packageName, 0L)
         context.packageManager.getApplicationLabel(info).toString()
     }.getOrDefault(packageName)
 

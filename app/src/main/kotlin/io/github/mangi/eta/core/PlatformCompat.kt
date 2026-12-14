@@ -1,8 +1,11 @@
 package io.github.mangi.eta.core
 
 import android.Manifest
+import android.content.ComponentName
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.Environment
 
@@ -26,5 +29,40 @@ object PlatformCompat {
         }
         return context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
             PackageManager.PERMISSION_GRANTED
+    }
+
+    /**
+     * 读取应用信息。API 33 起标志位改为 `ApplicationInfoFlags` 类型，
+     * 低版本仍使用整型标志位的旧重载。
+     */
+    fun applicationInfo(
+        packageManager: PackageManager,
+        packageName: String,
+        flags: Long,
+    ): ApplicationInfo {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            return packageManager.getApplicationInfo(
+                packageName,
+                PackageManager.ApplicationInfoFlags.of(flags),
+            )
+        }
+        @Suppress("DEPRECATION")
+        return packageManager.getApplicationInfo(packageName, flags.toInt())
+    }
+
+    /** 读取服务信息，版本差异同 [applicationInfo]。 */
+    fun serviceInfo(
+        packageManager: PackageManager,
+        component: ComponentName,
+        flags: Long,
+    ): ServiceInfo {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            return packageManager.getServiceInfo(
+                component,
+                PackageManager.ComponentInfoFlags.of(flags),
+            )
+        }
+        @Suppress("DEPRECATION")
+        return packageManager.getServiceInfo(component, flags.toInt())
     }
 }
