@@ -147,7 +147,7 @@ import io.github.mangi.eta.ui.components.color
 import io.github.mangi.eta.ui.components.rememberGlassBackdrop
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
-import io.github.mangi.eta.ui.layout.LocalKeyboardVisible
+import io.github.mangi.eta.ui.layout.LocalCompatImeBottomPx
 import android.os.Build
 
 /**
@@ -1159,10 +1159,15 @@ internal fun AgentChatBottomBar(
                 when {
                     !imeAvoidanceEnabled -> Modifier
                     Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> Modifier.imePadding()
-                    // Android 10 的系统避让把按钮顶在键盘上沿，触摸会被键盘窗口吃掉，
-                    // 这里额外抬高一段安全距离。
-                    LocalKeyboardVisible.current -> Modifier.padding(bottom = KeyboardLiftPadding)
-                    else -> Modifier
+                    else -> {
+                        // Android 10 已有约一半的键盘避让，但按钮仍压在键盘边缘点不中，
+                        // 这里补一段固定的安全距离。
+                        if (LocalCompatImeBottomPx.current > 0) {
+                            Modifier.padding(bottom = KeyboardLiftPadding)
+                        } else {
+                            Modifier
+                        }
+                    }
                 },
             ),
     ) {
@@ -1234,7 +1239,7 @@ internal fun AgentChatBottomBar(
 }
 
 /** Android 10 上键盘弹出时为底部按钮额外留出的安全高度，避免触摸被键盘窗口吃掉。 */
-private val KeyboardLiftPadding = 16.dp
+private val KeyboardLiftPadding = 56.dp
 
 private const val BOTTOM_FOLLOW_RESPONSE_SECONDS = 0.085f
 private const val BOTTOM_FOLLOW_MAX_FRAME_SECONDS = 0.05f
