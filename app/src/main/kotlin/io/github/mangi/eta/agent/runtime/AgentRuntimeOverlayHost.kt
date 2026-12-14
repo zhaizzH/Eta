@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
+import android.os.Build
 import android.os.Handler
 import android.provider.Settings
 import android.view.Display
@@ -834,6 +835,10 @@ internal class AgentRuntimeOverlayHost(
         val density = serviceContext.resources.displayMetrics.density.coerceAtLeast(1f)
         val wm = (overlayContext().getSystemService(Context.WINDOW_SERVICE) as? WindowManager)
             ?: windowManager
+        // WindowMetrics 自 API 30 才提供；低版本改用 Display 的真实尺寸与资源估算安全区。
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return legacyOverlayViewport(wm, density)
+        }
         val metrics = wm?.currentWindowMetrics
         if (metrics == null) {
             val dm = serviceContext.resources.displayMetrics
@@ -853,20 +858,65 @@ internal class AgentRuntimeOverlayHost(
         )
     }
 
+    /**
+     * API 29 的视口估算：优先取 Display 真实分辨率，取不到再退回 DisplayMetrics。
+     * 安全区按状态栏高度与导航栏可见性估算，输入法高度沿用已上报值。
+     */
+    private fun legacyOverlayViewport(wm: WindowManager?, density: Float): OverlayViewport {
+        val dm = serviceContext.resources.displayMetrics
+        val realSize = android.graphics.Point()
+        @Suppress("DEPRECATION")
+        runCatching { wm?.defaultDisplay?.getRealSize(realSize) }
+        val width = realSize.x.takeIf { it > 0 } ?: dm.widthPixels.coerceAtLeast(1)
+        val height = realSize.y.takeIf { it > 0 } ?: dm.heightPixels.coerceAtLeast(1)
+        val statusBarRes = serviceContext.resources.getIdentifier("status_bar_height", "dimen", "android")
+        val statusBarPx = if (statusBarRes > 0) {
+            serviceContext.resources.getDimensionPixelSize(statusBarRes)
+        } else {
+            dpToPx(28)
+        }
+        return OverlayViewport(
+            widthPx = width,
+            heightPx = height,
+            safeTopPx = statusBarPx,
+            safeBottomPx = dpToPx(24),
+            imeBottomPx = latestImeBottomPx,
+            density = density,
+        )
+    }
+
     private fun buildViewportFromWindowInsets(
         windowInsets: WindowInsets,
-        bounds: Rect? = (overlayContext().getSystemService(Context.WINDOW_SERVICE) as? WindowManager)
-            ?.currentWindowMetrics?.bounds,
+        bounds: Rect? = currentWindowBounds(),
         density: Float = serviceContext.resources.displayMetrics.density.coerceAtLeast(1f),
     ): OverlayViewport {
         val dm = serviceContext.resources.displayMetrics
         val width = bounds?.width()?.takeIf { it > 0 } ?: dm.widthPixels.coerceAtLeast(1)
         val height = bounds?.height()?.takeIf { it > 0 } ?: dm.heightPixels.coerceAtLeast(1)
-        val sysBars = windowInsets.getInsetsIgnoringVisibility(
-            WindowInsets.Type.statusBars() or WindowInsets.Type.displayCutout(),
-        )
-        val navBars = windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars())
-        val ime = windowInsets.getInsets(WindowInsets.Type.ime()).bottom
+        val sysBars = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            windowInsets.getInsetsIgnoringVisibility(
+                WindowInsets.Type.statusBars() or WindowInsets.Type.displayCutout(),
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            android.graphics.Insets.of(
+                windowInsets.systemWindowInsetLeft,
+                windowInsets.systemWindowInsetTop,
+                windowInsets.systemWindowInsetRight,
+                windowInsets.systemWindowInsetBottom,
+            )
+        }
+        val navBars = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars())
+        } else {
+            @Suppress("DEPRECATION")
+            android.graphics.Insets.of(0, 0, 0, windowInsets.systemWindowInsetBottom)
+        }
+        val ime = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            windowInsets.getInsets(WindowInsets.Type.ime()).bottom
+        } else {
+            latestImeBottomPx
+        }
         val effectiveIme = max(latestImeBottomPx, ime).coerceAtLeast(0)
         return OverlayViewport(
             widthPx = width,
@@ -878,6 +928,21 @@ internal class AgentRuntimeOverlayHost(
             imeBottomPx = effectiveIme,
             density = density,
         )
+    }
+
+    /** 当前窗口边界；API 30 以下用 Display 真实尺寸模拟。 */
+    private fun currentWindowBounds(): Rect? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            return (overlayContext().getSystemService(Context.WINDOW_SERVICE) as? WindowManager)
+                ?.currentWindowMetrics?.bounds
+        }
+        val wm = (overlayContext().getSystemService(Context.WINDOW_SERVICE) as? WindowManager)
+            ?: return null
+        val point = android.graphics.Point()
+        @Suppress("DEPRECATION")
+        runCatching { wm.defaultDisplay?.getRealSize(point) }
+        if (point.x <= 0 || point.y <= 0) return null
+        return Rect(0, 0, point.x, point.y)
     }
 
     private fun resultCardLayoutParams(): WindowManager.LayoutParams =
@@ -907,9 +972,13 @@ internal class AgentRuntimeOverlayHost(
         AgentAccessibilityService.current() ?: serviceContext
 
     private fun screenCornerRadii(): ScreenCornerRadii {
+        val fallback = dpToPx(FALLBACK_SCREEN_CORNER_DP).toFloat()
+        // 圆角查询接口自 API 31 才存在，低版本一律用兜底值。
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            return ScreenCornerRadii(fallback, fallback, fallback, fallback)
+        }
         val display = (overlayContext().getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager)
             ?.getDisplay(Display.DEFAULT_DISPLAY)
-        val fallback = dpToPx(FALLBACK_SCREEN_CORNER_DP).toFloat()
         fun radius(position: Int): Float =
             display?.getRoundedCorner(position)?.radius?.takeIf { it > 0 }?.toFloat() ?: fallback
         return ScreenCornerRadii(
