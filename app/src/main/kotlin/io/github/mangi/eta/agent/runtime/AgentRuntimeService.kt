@@ -61,6 +61,7 @@ import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeImageTransfer
 import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeWire
 import io.github.mangi.eta.agent.runtime.ipc.AgentUiHandoffPayload
 import io.github.mangi.eta.agent.runtime.ipc.AgentWireText
+import android.os.Build
 
 /**
  * 模块进程内的通用 Agent Runtime。
@@ -1201,8 +1202,11 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
                     }
                 }
             }
+        // 后台启动模式覆盖自 API 34 才存在，低版本没有该开关，直接启动即可。
         val options = ActivityOptions.makeBasic().apply {
-            pendingIntentBackgroundActivityStartMode = conversationHandoffStartMode()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                pendingIntentBackgroundActivityStartMode = conversationHandoffStartMode()
+            }
         }
         val launched = runCatching {
             PendingIntent.getActivity(

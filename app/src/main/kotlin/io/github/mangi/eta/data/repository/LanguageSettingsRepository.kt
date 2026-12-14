@@ -3,28 +3,54 @@ package io.github.mangi.eta.data.repository
 import android.app.LocaleConfig
 import android.app.LocaleManager
 import android.content.Context
+import android.os.Build
 import android.os.LocaleList
 import java.util.Locale
 
 class LanguageSettingsRepository(context: Context) {
-    private val localeManager = requireNotNull(
-        context.applicationContext.getSystemService(LocaleManager::class.java),
-    )
+    private val appContext = context.applicationContext
 
-    val supportedLocales: List<Locale> = requireNotNull(
-        LocaleConfig(context.applicationContext).supportedLocales,
-    ).let { locales -> List(locales.size()) { locales[it] } }
+    /** 每应用语言设置自 API 33 才由系统提供，低版本为 null。 */
+    private val localeManager: LocaleManager? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        appContext.getSystemService(LocaleManager::class.java)
+    } else {
+        null
+    }
 
-    fun selectedLocale(): Locale? = localeManager.applicationLocales
-        .takeIf { !it.isEmpty }
-        ?.get(0)
+    val supportedLocales: List<Locale> = readSupportedLocales()
+
+    private fun readSupportedLocales(): List<Locale> {
+        // 低版本没有 LocaleConfig，按构建期声明的语言过滤清单给出等价集合。
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            return FALLBACK_LOCALES
+        }
+        val configured = LocaleConfig(appContext).supportedLocales ?: return FALLBACK_LOCALES
+        return List(configured.size()) { configured[it] }
+    }
+
+    fun selectedLocale(): Locale? {
+        val manager = localeManager ?: return null
+        return manager.applicationLocales
+            .takeIf { !it.isEmpty }
+            ?.get(0)
+    }
 
     fun selectLocale(locale: Locale?) {
         require(locale == null || locale in supportedLocales)
+        val manager = localeManager ?: return
         val locales = if (locale == null) LocaleList.getEmptyLocaleList() else LocaleList(locale)
         // 系统统一保存应用语言并分发配置变更，避免与系统设置形成两份偏好。
-        if (localeManager.applicationLocales != locales) {
-            localeManager.applicationLocales = locales
+        if (manager.applicationLocales != locales) {
+            manager.applicationLocales = locales
         }
+    }
+
+    private companion object {
+        /** 与 build.gradle.kts 的 localeFilters 保持一致。 */
+        val FALLBACK_LOCALES = listOf(
+            Locale.ENGLISH,
+            Locale.forLanguageTag("zh-Hans"),
+            Locale.forLanguageTag("zh-Hant"),
+        )
     }
 }

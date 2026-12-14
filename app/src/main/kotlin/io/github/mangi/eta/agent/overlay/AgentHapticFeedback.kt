@@ -5,6 +5,7 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.Settings
+import android.os.Build
 
 /**
  * Agent 前台操作的触感语义。
@@ -42,11 +43,14 @@ internal object AgentHapticFeedback {
 
     fun perform(context: Context, type: Type) {
         if (!isSystemHapticEnabled(context)) return
-        val vibrator = context.getSystemService(VibratorManager::class.java)
-            ?.defaultVibrator
-            ?: return
+        val vibrator = resolveVibrator(context) ?: return
         if (!vibrator.hasVibrator()) return
 
+        // 振动原语与组合振动自 API 30 才提供，低版本退回预定义效果。
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            runCatching { vibrator.vibrate(VibrationEffect.createPredefined(type.fallbackEffectId)) }
+            return
+        }
         runCatching {
             val supportsPrimitive = vibrator
                 .arePrimitivesSupported(type.primitiveId)
@@ -61,6 +65,15 @@ internal object AgentHapticFeedback {
             vibrator.vibrate(effect)
         }
     }
+
+    /** VibratorManager 自 API 31 才存在，低版本直接取 Vibrator 服务。 */
+    private fun resolveVibrator(context: Context): Vibrator? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            context.getSystemService(VibratorManager::class.java)?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            context.getSystemService(Vibrator::class.java)
+        }
 
     @Suppress("DEPRECATION")
     private fun isSystemHapticEnabled(context: Context): Boolean =

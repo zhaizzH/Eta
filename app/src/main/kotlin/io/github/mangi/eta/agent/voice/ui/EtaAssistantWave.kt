@@ -36,6 +36,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import androidx.compose.runtime.setValue
+import android.os.Build
 
 @Composable
 internal fun EtaAssistantWave(
@@ -47,6 +48,8 @@ internal fun EtaAssistantWave(
     val currentLevel by rememberUpdatedState(level)
     val effect by produceState<EtaWaveEffect?>(null) {
         value = withContext(Dispatchers.IO) {
+            // RuntimeShader 自 API 33 才有，低版本没有该渲染能力，直接放弃波形效果。
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return@withContext null
             try {
                 EtaWaveEffect(context)
             } catch (error: Exception) {

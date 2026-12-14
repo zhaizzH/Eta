@@ -12,6 +12,7 @@ import io.github.mangi.eta.hook.support.HookSupport
 import io.github.mangi.eta.core.ModuleConfig
 import io.github.mangi.eta.core.ModuleLogger
 import java.util.concurrent.ConcurrentHashMap
+import android.os.Build
 
 /**
  * 在 system_server 为 Eta 自身的后台虚拟屏授予 SYSTEM_UID 所有权、受信任显示标志、
@@ -43,6 +44,15 @@ internal object VirtualDisplaySystemHooks {
     }
 
     private fun installDisplayManagerHooks(module: XposedModule, hooks: HookRegistrar, classLoader: ClassLoader) {
+        // 该钩子依赖 API 34 的 VirtualDisplayConfig 形参签名，低版本系统接口不一致。
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            hooks.missing(
+                id = "system.virtual-display-create",
+                description = "DisplayManagerService.createVirtualDisplay",
+                detail = "当前系统版本低于 Android 14，虚拟屏服务接口不一致",
+            )
+            return
+        }
         val dmsClass = HookSupport.findClassOrNull(classLoader, DMS_CLASS)
         val binderClass = HookSupport.findClassOrNull(classLoader, DMS_BINDER_CLASS)
         val createMethod = binderClass?.let { clazz ->

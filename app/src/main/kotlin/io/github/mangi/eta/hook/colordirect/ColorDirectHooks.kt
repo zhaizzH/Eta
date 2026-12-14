@@ -18,6 +18,7 @@ import io.github.mangi.eta.config.Prefs
 import io.github.libxposed.api.XposedModule
 import org.json.JSONObject
 import java.io.File
+import android.os.Build
 
 internal object ColorDirectHooks {
     private const val SOURCE = "ColorDirectActivity"
@@ -131,7 +132,10 @@ internal object ColorDirectHooks {
 
     private fun finishColorDirectActivity(activity: Activity) {
         activity.finishAndRemoveTask()
-        activity.overrideActivityTransition(Activity.OVERRIDE_TRANSITION_CLOSE, 0, 0)
+        // 逐 Activity 覆盖转场自 API 34 才提供，低版本沿用系统默认转场。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            activity.overrideActivityTransition(Activity.OVERRIDE_TRANSITION_CLOSE, 0, 0)
+        }
     }
 
     private fun isDoubleFingerCollectIntent(intent: Intent?, startInfoClass: Class<*>?): Boolean {
@@ -156,10 +160,18 @@ internal object ColorDirectHooks {
         if (startInfoClass != null && Parcelable::class.java.isAssignableFrom(startInfoClass)) {
             @Suppress("UNCHECKED_CAST")
             val typedStartInfoClass = startInfoClass as Class<Parcelable>
-            intent.getParcelableExtra(
-                ModuleConfig.COLOR_DIRECT_EXTRA_START_INFO,
-                typedStartInfoClass
-            )?.let { return it }
+            // 类型化读取自 API 33 才存在，低版本用无类型重载后自行校验类型。
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(
+                    ModuleConfig.COLOR_DIRECT_EXTRA_START_INFO,
+                    typedStartInfoClass
+                )?.let { return it }
+            } else {
+                runCatching { intent.getParcelableExtra<Parcelable>(ModuleConfig.COLOR_DIRECT_EXTRA_START_INFO) }
+                    .getOrNull()
+                    ?.takeIf { typedStartInfoClass.isInstance(it) }
+                    ?.let { return it }
+            }
         }
 
         return runCatching {

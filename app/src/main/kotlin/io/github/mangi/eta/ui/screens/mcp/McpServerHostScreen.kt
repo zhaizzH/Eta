@@ -87,6 +87,7 @@ import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import android.os.Build
 
 /** MCP 设置页显示期间，由 MainActivity 丢弃无障碍服务注入的触摸（数据敏感标记只隐藏节点，拦不住坐标手势）。 */
 internal object McpHostTouchGuard {
@@ -110,10 +111,16 @@ internal fun McpServerHostScreen(
     // 本页能放大外部 Agent 的权限：对非辅助工具类无障碍服务（含 Eta 自己的 GUI 工具）隐藏节点，并丢弃无障碍注入的触摸；TalkBack 等辅助工具不受影响
     val view = LocalView.current
     DisposableEffect(view) {
-        view.setAccessibilityDataSensitive(View.ACCESSIBILITY_DATA_SENSITIVE_YES)
+        // 敏感数据标记自 API 34 才提供，低版本无法在该层级屏蔽无障碍读取。
+        val canMarkDataSensitive = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        if (canMarkDataSensitive) {
+            view.setAccessibilityDataSensitive(View.ACCESSIBILITY_DATA_SENSITIVE_YES)
+        }
         McpHostTouchGuard.screens++
         onDispose {
-            if (--McpHostTouchGuard.screens == 0) view.setAccessibilityDataSensitive(View.ACCESSIBILITY_DATA_SENSITIVE_AUTO)
+            if (--McpHostTouchGuard.screens == 0 && canMarkDataSensitive) {
+                view.setAccessibilityDataSensitive(View.ACCESSIBILITY_DATA_SENSITIVE_AUTO)
+            }
         }
     }
     val settings by McpServerHostSettingsRepository.settings.collectAsStateWithLifecycle()

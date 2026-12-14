@@ -63,7 +63,7 @@ private fun buildPermissionHealthState(context: Context): PermissionHealthUiStat
     val rootEnabled = RootAccess.isGranted
     val notificationsEnabled = context.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled()
     val exactAlarmEnabled = runCatching {
-        context.getSystemService(AlarmManager::class.java)?.canScheduleExactAlarms() == true
+        PlatformCompat.canScheduleExactAlarms(context.getSystemService(AlarmManager::class.java))
     }.getOrDefault(false)
     val allFilesEnabled = PlatformCompat.hasAllFilesAccess(context)
     val microphoneEnabled = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED

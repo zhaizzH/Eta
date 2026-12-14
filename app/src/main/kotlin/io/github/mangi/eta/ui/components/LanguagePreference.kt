@@ -1,6 +1,5 @@
 package io.github.mangi.eta.ui.components
 
-import android.os.LocaleList
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -14,6 +13,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.mangi.eta.R
+import io.github.mangi.eta.core.PlatformCompat
 import io.github.mangi.eta.data.repository.LanguageSettingsRepository
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 
@@ -53,7 +53,7 @@ internal fun LanguagePreference(
         }
     }
     val selectedIndex = selectedLocale?.let { selected ->
-        locales.indexOfFirst { LocaleList.matchesLanguageAndScript(it, selected) } + 1
+        locales.indexOfFirst { PlatformCompat.matchesLanguageAndScript(it, selected) } + 1
     } ?: 0
     val onSelect: (Int) -> Unit = { index ->
         if (index in labels.indices) {

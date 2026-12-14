@@ -312,9 +312,15 @@ internal object VirtualDisplayCommandMain {
 
         return try {
             val provider = holder.javaClass.getField("provider").get(holder) ?: return null
-            val attribution = android.content.AttributionSource.Builder(Process.myUid())
-                .setPackageName("root")
-                .build()
+            // AttributionSource 自 API 31 才存在；低版本接口按包名标识调用方。
+            val attribution: Any =
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                    android.content.AttributionSource.Builder(Process.myUid())
+                        .setPackageName("root")
+                        .build()
+                } else {
+                    "root"
+                }
             val extras = AccessibilityProtectionProtocol.request().apply {
                 putString(AccessibilityProtectionProtocol.EXTRA_SURFACE_TOKEN, surfaceToken)
             }
@@ -358,6 +364,20 @@ internal object VirtualDisplayCommandMain {
         val activityThreadClass = Class.forName("android.app.ActivityThread")
         val thread = activityThreadClass.getMethod("systemMain").invoke(null)
         val systemContext = activityThreadClass.getMethod("getSystemContext").invoke(thread) as android.content.Context
+        // VirtualDisplayConfig 自 API 34 才存在，低版本走传统重载，避免类解析失败。
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val dm = systemContext.getSystemService(android.hardware.display.DisplayManager::class.java)
+            @Suppress("DEPRECATION")
+            val legacy = dm?.createVirtualDisplay(
+                CanvasRoutingPolicy.VIRTUAL_DISPLAY_NAME,
+                width,
+                height,
+                densityDpi,
+                surface,
+                CanvasRoutingPolicy.TRUSTED_INTERACTIVE_FLAGS,
+            )
+            return@runCatching legacy
+        }
         val config = android.hardware.display.VirtualDisplayConfig.Builder(
             CanvasRoutingPolicy.VIRTUAL_DISPLAY_NAME,
             width,

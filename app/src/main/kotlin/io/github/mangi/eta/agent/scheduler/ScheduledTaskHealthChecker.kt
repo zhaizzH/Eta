@@ -1,5 +1,7 @@
 package io.github.mangi.eta.agent.scheduler
 
+import io.github.mangi.eta.core.PlatformCompat
+
 import android.app.AlarmManager
 import android.app.NotificationManager
 import android.content.Context
@@ -33,7 +35,7 @@ internal object ScheduledTaskHealthChecker {
         val powerManager = appContext.getSystemService(PowerManager::class.java)
         val notificationManager = appContext.getSystemService(NotificationManager::class.java)
 
-        val exactAlarm = runCatching { alarmManager?.canScheduleExactAlarms() == true }.getOrDefault(false)
+        val exactAlarm = runCatching { PlatformCompat.canScheduleExactAlarms(alarmManager) }.getOrDefault(false)
         val batteryUnrestricted = runCatching {
             powerManager?.isIgnoringBatteryOptimizations(appContext.packageName) == true
         }.getOrDefault(false)

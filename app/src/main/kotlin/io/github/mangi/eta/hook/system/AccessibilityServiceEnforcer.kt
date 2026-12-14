@@ -1,5 +1,8 @@
 package io.github.mangi.eta.hook.system
 
+import android.os.Build
+import android.os.Process
+
 import android.Manifest
 import android.content.BroadcastReceiver
 import android.content.ComponentName
@@ -277,7 +280,12 @@ internal class AccessibilityServiceEnforcer(
     private fun createControlReceiver(): BroadcastReceiver = object : BroadcastReceiver() {
         override fun onReceive(receiverContext: Context, intent: Intent) {
             // 保护控制只信任系统附带的发送者 UID。
-            val senderUid = sentFromUid
+                            // 发送者 UID 自 API 34 才由系统附带，低版本取不到时按未知处理。
+                val senderUid = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    sentFromUid
+                } else {
+                    Process.INVALID_UID
+                }
             val ordered = isOrderedBroadcast
             val action = intent.action
             val protocolVersion = intent.getIntExtra(
@@ -814,6 +822,7 @@ internal class AccessibilityServiceEnforcer(
 
     private companion object {
         const val APP_PACKAGE = "io.github.mangi.eta"
+
         const val SERVICE_CLASS =
             "io.github.mangi.eta.agent.accessibility.AgentAccessibilityService"
         const val DISABLED = 0

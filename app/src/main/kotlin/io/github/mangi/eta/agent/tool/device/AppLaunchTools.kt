@@ -14,6 +14,7 @@ import io.github.mangi.eta.core.AgentLogger
 import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.mangi.eta.core.PlatformCompat
 
 /**
  * 负责应用检索、应用启动（含虚拟屏/主屏路由与窗口确认）、URI 跳转以及将虚拟屏应用移交主屏展示。
@@ -313,10 +314,7 @@ internal class AppLaunchTools(
         val context = requireContext()
         val packageManager = context.packageManager
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val resolveInfos = packageManager.queryIntentActivities(
-            intent,
-            PackageManager.ResolveInfoFlags.of(0L),
-        )
+        val resolveInfos = PlatformCompat.queryIntentActivities(packageManager, intent, 0L)
         val apps = linkedMapOf<String, AppInfo>()
         resolveInfos.forEach { resolveInfo ->
             val activityInfo = resolveInfo.activityInfo ?: return@forEach

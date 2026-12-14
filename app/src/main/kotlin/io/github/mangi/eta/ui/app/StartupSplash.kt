@@ -64,6 +64,7 @@ private class StartupSplash(
     }
 
     private fun onSplashScreenExit(splashScreenView: SplashScreenView) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
         if (!ValueAnimator.areAnimatorsEnabled()) {
             splashScreenView.remove()
             return
@@ -113,7 +114,7 @@ private class StartupSplash(
         exitAnimator = null
         val splashView = activeSplashView ?: return
         activeSplashView = null
-        splashView.remove()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) splashView.remove()
     }
 
     override fun onDestroy(owner: LifecycleOwner) {

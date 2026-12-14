@@ -10,6 +10,7 @@ import io.github.mangi.eta.agent.device.DeviceToolContract
 import io.github.mangi.eta.core.AgentLogger
 import java.util.Locale
 import org.json.JSONObject
+import io.github.mangi.eta.core.PlatformCompat
 
 /** 系统写操作与读回验证共用同一用户和同一状态口径。 */
 internal class DeviceStateMutations(
@@ -127,7 +128,7 @@ internal class DeviceStateMutations(
     }
 
     private fun readApplicationState(packageName: String, action: String): Boolean? = try {
-        val info = context.packageManager.getApplicationInfo(packageName, PackageManager.ApplicationInfoFlags.of(0L))
+        val info = PlatformCompat.applicationInfo(context.packageManager, packageName, 0L)
         if (action == "force_stop") info.flags and ApplicationInfo.FLAG_STOPPED != 0 else info.enabled
     } catch (_: PackageManager.NameNotFoundException) {
         null

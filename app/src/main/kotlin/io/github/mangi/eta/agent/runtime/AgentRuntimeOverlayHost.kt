@@ -552,7 +552,13 @@ internal class AgentRuntimeOverlayHost(
 
     private fun installGlobalInsetsMonitor(fullScreenView: View) {
         fullScreenView.setOnApplyWindowInsetsListener { _, windowInsets ->
-            val imePx = windowInsets.getInsets(WindowInsets.Type.ime()).bottom.coerceAtLeast(0)
+            val imePx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                windowInsets.getInsets(WindowInsets.Type.ime()).bottom.coerceAtLeast(0)
+            } else {
+                // API 29 没有按类型取 Insets，用系统窗口底部插入量等价替代。
+                @Suppress("DEPRECATION")
+                windowInsets.systemWindowInsetBottom.coerceAtLeast(0)
+            }
             if (imePx != latestImeBottomPx) {
                 latestImeBottomPx = imePx
                 refreshViewportAndRelayout(animateShift = true)
@@ -732,6 +738,8 @@ internal class AgentRuntimeOverlayHost(
 
     private fun registerCapsuleBack(view: View) {
         unregisterCapsuleBack()
+        // 返回键分发器自 API 33 才有；低版本由窗口自身的按键回调处理。
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         val dispatcher = view.findOnBackInvokedDispatcher() ?: return
         val callback = OnBackInvokedCallback { collapseCapsule() }
         dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, callback)
@@ -741,6 +749,7 @@ internal class AgentRuntimeOverlayHost(
     private fun unregisterCapsuleBack() {
         val (dispatcher, callback) = capsuleBack ?: return
         capsuleBack = null
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         try {
             dispatcher.unregisterOnBackInvokedCallback(callback)
         } catch (_: RuntimeException) {
@@ -750,6 +759,7 @@ internal class AgentRuntimeOverlayHost(
 
     private fun registerResultCardBack(view: View) {
         unregisterResultCardBack()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         val dispatcher = view.findOnBackInvokedDispatcher() ?: run {
             AndroidAgentLogger.warn("Agent runtime result card back dispatcher unavailable")
             return
@@ -763,6 +773,7 @@ internal class AgentRuntimeOverlayHost(
     private fun unregisterResultCardBack() {
         val (dispatcher, callback) = resultCardBack ?: return
         resultCardBack = null
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         try {
             dispatcher.unregisterOnBackInvokedCallback(callback)
         } catch (_: RuntimeException) {
@@ -808,7 +819,10 @@ internal class AgentRuntimeOverlayHost(
             y = 0
             windowAnimations = 0
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
-            setFitInsetsTypes(0)
+            // API 30 起才有 setFitInsetsTypes，低版本保持系统默认插入行为。
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                setFitInsetsTypes(0)
+            }
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         }
     }
@@ -826,7 +840,10 @@ internal class AgentRuntimeOverlayHost(
             x = compact.x
             y = compact.y
             windowAnimations = 0
-            setFitInsetsTypes(0)
+            // API 30 起才有 setFitInsetsTypes，低版本保持系统默认插入行为。
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                setFitInsetsTypes(0)
+            }
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         }
     }
