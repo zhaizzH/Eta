@@ -147,6 +147,8 @@ import io.github.mangi.eta.ui.components.color
 import io.github.mangi.eta.ui.components.rememberGlassBackdrop
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import io.github.mangi.eta.ui.layout.LocalKeyboardVisible
+import android.os.Build
 
 /**
  * 聊天主体：消息流 + 底部输入框。
@@ -1153,7 +1155,16 @@ internal fun AgentChatBottomBar(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (imeAvoidanceEnabled) Modifier.imePadding() else Modifier),
+            .then(
+                when {
+                    !imeAvoidanceEnabled -> Modifier
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> Modifier.imePadding()
+                    // Android 10 的系统避让把按钮顶在键盘上沿，触摸会被键盘窗口吃掉，
+                    // 这里额外抬高一段安全距离。
+                    LocalKeyboardVisible.current -> Modifier.padding(bottom = KeyboardLiftPadding)
+                    else -> Modifier
+                },
+            ),
     ) {
         // 底部以连续垂直渐隐承接悬浮输入胶囊，避免一整块不透明实心矩形把消息流生硬截断。
         Box(
@@ -1221,6 +1232,9 @@ internal fun AgentChatBottomBar(
         }
     }
 }
+
+/** Android 10 上键盘弹出时为底部按钮额外留出的安全高度，避免触摸被键盘窗口吃掉。 */
+private val KeyboardLiftPadding = 16.dp
 
 private const val BOTTOM_FOLLOW_RESPONSE_SECONDS = 0.085f
 private const val BOTTOM_FOLLOW_MAX_FRAME_SECONDS = 0.05f

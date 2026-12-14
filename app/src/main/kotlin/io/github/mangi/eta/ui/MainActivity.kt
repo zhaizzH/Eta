@@ -33,6 +33,7 @@ import java.util.Collections
 import java.util.IdentityHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import io.github.mangi.eta.ui.layout.KeyboardVisibilityProvider
 
 class MainActivity : ComponentActivity() {
     private var launchRequests by mutableStateOf(MainActivityLaunchRequests())
@@ -76,6 +77,7 @@ class MainActivity : ComponentActivity() {
                     provideGlassHost = true,
                     onResolvedDarkModeChange = ::updateSystemBars,
                 ) {
+                    KeyboardVisibilityProvider {
                     AgentAppRoot(
                         assistantConversationKey = launchRequests.assistantConversationKey,
                         requestedConversationId = launchRequests.conversationId,
@@ -119,10 +121,11 @@ class MainActivity : ComponentActivity() {
                             if (opened) {
                                 EtaAssistantOverlayService.notifyHandoffReady(this@MainActivity)
                             }
-                        },
-                    )
-                }
-            }
+                          },
+                      )
+                    }
+                  }
+              }
             contentReady = true
         }
     }
