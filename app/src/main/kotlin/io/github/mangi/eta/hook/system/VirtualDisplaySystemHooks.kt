@@ -43,6 +43,8 @@ internal object VirtualDisplaySystemHooks {
         }
     }
 
+    // 该入口整体依赖 API 34 的 VirtualDisplayConfig 签名，低版本在首行提前返回。
+    @android.annotation.SuppressLint("NewApi")
     private fun installDisplayManagerHooks(module: XposedModule, hooks: HookRegistrar, classLoader: ClassLoader) {
         // 该钩子依赖 API 34 的 VirtualDisplayConfig 形参签名，低版本系统接口不一致。
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -198,7 +200,7 @@ internal object VirtualDisplaySystemHooks {
         }
     }
 
-    @android.annotation.SuppressLint("WrongConstant")
+    @android.annotation.SuppressLint("WrongConstant", "NewApi")
     private fun upgradeVirtualDisplayConfig(config: VirtualDisplayConfig): VirtualDisplayConfig? {
         if (config.name != CanvasRoutingPolicy.VIRTUAL_DISPLAY_NAME) return null
         return runCatching {

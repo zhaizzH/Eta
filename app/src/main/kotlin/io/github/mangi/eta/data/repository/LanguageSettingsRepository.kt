@@ -29,6 +29,7 @@ class LanguageSettingsRepository(context: Context) {
     }
 
     fun selectedLocale(): Locale? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
         val manager = localeManager ?: return null
         return manager.applicationLocales
             .takeIf { !it.isEmpty }
@@ -37,6 +38,7 @@ class LanguageSettingsRepository(context: Context) {
 
     fun selectLocale(locale: Locale?) {
         require(locale == null || locale in supportedLocales)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         val manager = localeManager ?: return
         val locales = if (locale == null) LocaleList.getEmptyLocaleList() else LocaleList(locale)
         // 系统统一保存应用语言并分发配置变更，避免与系统设置形成两份偏好。

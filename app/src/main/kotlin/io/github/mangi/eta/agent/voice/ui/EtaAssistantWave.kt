@@ -124,8 +124,10 @@ internal fun EtaAssistantWave(
     }
 }
 
-/** 只播放打包资源中的数值轨道，不执行资源里的脚本。 */
-internal class EtaWaveEffect(context: Context) {
+    // 该类依赖 API 33 的 RuntimeShader；调用方已按版本拦截，低版本不会实例化。
+    /** 只播放打包资源中的数值轨道，不执行资源里的脚本。 */
+    @android.annotation.SuppressLint("NewApi")
+    internal class EtaWaveEffect(context: Context) {
     private val data = context.assets.open("assistant/wave.json").bufferedReader().use { JSONObject(it.readText()) }
     private val shader = RuntimeShader(context.assets.open("assistant/wave.agsl").bufferedReader().use { it.readText() })
     val brush = ShaderBrush(shader)

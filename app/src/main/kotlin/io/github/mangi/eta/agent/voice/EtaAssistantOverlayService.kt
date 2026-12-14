@@ -492,7 +492,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         val callback = backInvokedCallback
         backInvokedDispatcher = null
         backInvokedCallback = null
-        if (dispatcher != null && callback != null) {
+        if (dispatcher != null && callback != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             dispatcher.unregisterOnBackInvokedCallback(callback)
         }
     }

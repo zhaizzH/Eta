@@ -296,8 +296,10 @@ internal class AccessibilityScreenshotCapturer(
         )
     }
 
-    private fun convertToSoftwareBitmap(screenshot: AccessibilityService.ScreenshotResult): Bitmap? =
-        screenshot.hardwareBuffer.use { hardwareBuffer ->
+    private fun convertToSoftwareBitmap(screenshot: AccessibilityService.ScreenshotResult): Bitmap? {
+        // HardwareBuffer 转换自 API 30 才有，低版本截图接口本身也不可用。
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        return screenshot.hardwareBuffer.use { hardwareBuffer ->
             val wrapped = Bitmap.wrapHardwareBuffer(hardwareBuffer, screenshot.colorSpace)
                 ?: return@use null
             try {
@@ -312,6 +314,7 @@ internal class AccessibilityScreenshotCapturer(
                 }
             }
         }
+    }
 
     private fun mergeScreenshots(
         screenshots: Map<Int, Pair<Bitmap, Rect>>,

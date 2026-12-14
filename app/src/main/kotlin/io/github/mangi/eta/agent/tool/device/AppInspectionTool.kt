@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.os.Build
 import io.github.mangi.eta.agent.device.DeviceToolContract
 import org.json.JSONArray
 import org.json.JSONObject
@@ -72,6 +73,9 @@ internal class AppInspectionTool(private val context: Context) {
 
     private fun installSource(manager: PackageManager, packageName: String): JSONObject {
         // Android 10 及以下没有安装来源查询接口，按不可用上报而不是伪造结果。
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return JSONObject().put("available", false).put("code", "INSTALL_SOURCE_UNSUPPORTED")
+        }
         val source = PlatformCompat.installSourceInfo(manager, packageName)
             ?: return JSONObject().put("available", false).put("code", "INSTALL_SOURCE_UNSUPPORTED")
         return try {

@@ -1348,8 +1348,10 @@ class AgentAccessibilityService : AccessibilityService() {
                 GestureDescription.Builder().apply {
                     // 指定手势目标显示器自 API 30 才有；低版本只有默认显示器可用。
                     if (displayId != android.view.Display.DEFAULT_DISPLAY) {
-                        require(Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                            "当前系统版本不支持指定显示器的触控手势"
+                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                            throw UnsupportedOperationException(
+                                "当前系统版本不支持指定显示器的触控手势",
+                            )
                         }
                         setDisplayId(displayId)
                     }
