@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.graphics.Bitmap
 import android.service.voice.VoiceInteractionSession
 import android.view.View
+import io.github.mangi.eta.agent.runtime.ipc.BundleCompat
 
 /**
  * 系统数字助理的入口桥接。
@@ -51,7 +52,9 @@ internal class EtaVoiceInteractionSession(context: Context) : VoiceInteractionSe
         shown = false
         screenContext = EtaAssistantScreenContexts.begin(
             showFlags,
-            args?.getParcelableArrayList(KEY_FOREGROUND_ACTIVITIES, ComponentName::class.java).orEmpty(),
+            args?.let {
+                BundleCompat.parcelableArrayList(it, KEY_FOREGROUND_ACTIVITIES, ComponentName::class.java)
+            }.orEmpty(),
         )
     }
 
