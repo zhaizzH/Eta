@@ -103,6 +103,9 @@ import io.github.mangi.eta.ui.components.label
 import io.github.mangi.eta.ui.components.progressiveTopBarBackdrop
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import io.github.mangi.eta.ui.layout.LocalCompatImeBottomPx
+import android.os.Build
+import androidx.compose.ui.platform.LocalDensity
 
 internal object ConversationPanelMetrics {
     val PaneHorizontalPadding = 12.dp
@@ -431,7 +434,14 @@ internal fun ConversationPaneBottomDock(
         baseInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Left),
         fixedBottomPadding = ConversationPanelMetrics.BottomDockVerticalPadding,
     )
-    val dockInsets = if (applyIme) safeDockInsets.union(WindowInsets.ime) else safeDockInsets
+    // API 30 以下系统不分发 IME Insets，用兼容测量值构造等价的底部内边距。
+    val imeInsets = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        WindowInsets.ime
+    } else {
+        val compatImePx = LocalCompatImeBottomPx.current
+        WindowInsets(bottom = with(LocalDensity.current) { compatImePx.toDp() })
+    }
+    val dockInsets = if (applyIme) safeDockInsets.union(imeInsets) else safeDockInsets
 
     val activeBackdrop = if (isRuntimeShaderSupported()) backdrop else null
     val fallbackBandBrush = remember(containerColor) {

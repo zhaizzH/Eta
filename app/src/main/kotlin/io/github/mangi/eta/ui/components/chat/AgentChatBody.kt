@@ -147,6 +147,9 @@ import io.github.mangi.eta.ui.components.color
 import io.github.mangi.eta.ui.components.rememberGlassBackdrop
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import io.github.mangi.eta.core.AndroidAgentLogger
+import io.github.mangi.eta.ui.layout.LocalCompatImeBottomPx
+import android.os.Build
 
 /**
  * 聊天主体：消息流 + 底部输入框。
@@ -221,7 +224,13 @@ internal fun AgentChatBody(
     val scrollState = rememberLazyListState(initialFirstVisibleItemIndex = initialScrollIndex)
     val keyboard = LocalSoftwareKeyboardController.current
     val density = LocalDensity.current
-    val imeBottomPx = WindowInsets.ime.getBottom(density)
+    // API 30 以下系统不分发 IME Insets，改用窗口可见区域推算出的高度。
+    val compatImeBottomPx = LocalCompatImeBottomPx.current
+    val imeBottomPx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        WindowInsets.ime.getBottom(density)
+    } else {
+        compatImeBottomPx
+    }
     val isKeyboardVisible = imeBottomPx > 0
     val browserSnapshot = LocalAgentBrowserSession.current?.snapshots?.collectAsStateWithLifecycle()?.value
         ?: BrowserSessionSnapshot()
@@ -1150,11 +1159,21 @@ internal fun AgentChatBottomBar(
         baseInsets = WindowInsets.navigationBars.only(WindowInsetsSides.Bottom),
         fixedBottomPadding = 10.dp,
     )
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .then(if (imeAvoidanceEnabled) Modifier.imePadding() else Modifier),
-    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    when {
+                        !imeAvoidanceEnabled -> Modifier
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> Modifier.imePadding()
+                        else -> {
+                            val compatDensity = LocalDensity.current
+                            val compatImePx = LocalCompatImeBottomPx.current
+                            Modifier.padding(bottom = with(compatDensity) { compatImePx.toDp() })
+                        }
+                    },
+                ),
+        ) {
         // 底部以连续垂直渐隐承接悬浮输入胶囊，避免一整块不透明实心矩形把消息流生硬截断。
         Box(
             modifier = Modifier
