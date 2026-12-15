@@ -929,7 +929,7 @@
   <string name="status_unauthorized">Not authorized</string>
   <string name="status_enabled">Enabled</string>
   <string name="status_disabled">Disabled</string>
-  <string name="accessibility_protection_unavailable">The accessibility protection backend is unavailable. Enable the system scope and restart</string>
+<string name="accessibility_protection_unavailable">Accessibility protection backend is unavailable. Toggle the Eta module off and on again in LSPosed (its APK path goes stale after an update install), then reboot</string>
   <string name="accessibility_protection_rejected">The system rejected the accessibility protection request</string>
   <string name="settings_write_failed">Couldn\'t save settings</string>
   <string name="status_processing">Processing…</string>

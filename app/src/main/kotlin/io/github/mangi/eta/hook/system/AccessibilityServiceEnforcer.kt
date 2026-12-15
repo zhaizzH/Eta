@@ -1,7 +1,6 @@
 package io.github.mangi.eta.hook.system
 
 import android.os.Build
-import android.os.Process
 
 import android.Manifest
 import android.content.BroadcastReceiver
@@ -283,12 +282,13 @@ internal class AccessibilityServiceEnforcer(
     private fun createControlReceiver(): BroadcastReceiver = object : BroadcastReceiver() {
         override fun onReceive(receiverContext: Context, intent: Intent) {
             // 保护控制只信任系统附带的发送者 UID。
-                            // 发送者 UID 自 API 34 才由系统附带，低版本取不到时按未知处理。
-                val senderUid = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    sentFromUid
-                } else {
-                    Process.INVALID_UID
-                }
+            // 发送者 UID 自 API 34 才由系统附带；更低版本拿不到该值，
+            // 由接收器注册时的签名级权限保证调用方身份，这里用 null 表示"未提供"。
+            val senderUid: Int? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                sentFromUid
+            } else {
+                null
+            }
             val ordered = isOrderedBroadcast
             val action = intent.action
             val protocolVersion = intent.getIntExtra(
@@ -338,7 +338,7 @@ internal class AccessibilityServiceEnforcer(
         action: String?,
         ordered: Boolean,
         protocolVersion: Int,
-        senderUid: Int,
+        senderUid: Int?,
         requestedEnabled: Boolean,
     ): Int {
         if (
@@ -765,7 +765,7 @@ internal class AccessibilityServiceEnforcer(
         context: Context,
         ordered: Boolean,
         protocolVersion: Int,
-        senderUid: Int,
+        senderUid: Int?,
     ): Boolean {
         val directBootFlags = directBootFlags()
         val applicationInfo = try {
@@ -963,16 +963,16 @@ internal class AccessibilityRestoreBackoff(
     }
 }
 
-internal fun isAccessibilityControlRequestValid(
-    ordered: Boolean,
-    protocolVersion: Int,
-    senderUid: Int,
-    appUid: Int,
-): Boolean =
-    ordered &&
-        protocolVersion == AccessibilityProtectionProtocol.VERSION &&
-        senderUid >= 0 &&
-        senderUid == appUid
+    internal fun isAccessibilityControlRequestValid(
+        ordered: Boolean,
+        protocolVersion: Int,
+        senderUid: Int?,
+        appUid: Int,
+    ): Boolean =
+        ordered &&
+            protocolVersion == AccessibilityProtectionProtocol.VERSION &&
+            // null 表示该系统版本不提供发送者 UID，此时信任边界由签名级权限承担。
+            (senderUid == null || (senderUid >= 0 && senderUid == appUid))
 
 internal fun shouldScheduleAccessibilityHealthCheck(
     ownerUnlocked: Boolean,

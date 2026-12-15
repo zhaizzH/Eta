@@ -149,6 +149,15 @@ class AccessibilityServiceEnforcerTest {
                 appUid = 10_123,
             ),
         )
+        // 取不到发送者 UID 的系统版本：身份由接收器的签名级权限保证。
+        assertTrue(
+            isAccessibilityControlRequestValid(
+                ordered = true,
+                protocolVersion = AccessibilityProtectionProtocol.VERSION,
+                senderUid = null,
+                appUid = 10_123,
+            ),
+        )
         assertFalse(
             isAccessibilityControlRequestValid(
                 ordered = false,
