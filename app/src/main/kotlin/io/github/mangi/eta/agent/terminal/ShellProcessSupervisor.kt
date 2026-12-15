@@ -7,10 +7,26 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 import io.github.mangi.eta.agent.terminal.linux.AndroidBusyBox
+import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.agent.terminal.linux.LinuxEnvironmentPaths
 import io.github.mangi.eta.agent.terminal.linux.ProotCommandBuilder
 import io.github.mangi.eta.agent.terminal.linux.SharedFolderMount
 import io.github.mangi.eta.agent.terminal.linux.SharedFolderMounts
+
+/**
+ * toybox 的 `setsid` 直到较新版本才支持 `-w`；Android 10 机型普遍不识别该选项。
+ * 按 SDK 版本推断不可靠，这里实际执行一次探测并缓存结果。
+ */
+private val setsidSupportsWait: Boolean by lazy {
+    runCatching {
+        val probe = ProcessBuilder("setsid", "-w", "true")
+            .redirectErrorStream(true)
+            .start()
+        val finished = probe.waitFor(2, TimeUnit.SECONDS)
+        if (!finished) probe.destroy()
+        finished && probe.exitValue() == 0
+    }.getOrDefault(false)
+}
 
 /** 负责 Shell 进程的启动接纳、所有权识别、进程树终止与回收。 */
 internal class ShellProcessSupervisor(
@@ -82,7 +98,10 @@ internal class ShellProcessSupervisor(
         } catch (_: IllegalArgumentException) {
             ownershipFile.delete()
             return null
-        } catch (_: java.io.IOException) {
+        } catch (error: java.io.IOException) {
+            AndroidAgentLogger.warnThrottled("shell_launcher_io") {
+                "Agent terminal stage=launcher outcome=io_error error=${error.javaClass.simpleName} message=${error.message}"
+            }
             ownershipFile.delete()
             return null
         }
@@ -96,7 +115,10 @@ internal class ShellProcessSupervisor(
                 builder.environment()["HOME"] = TerminalRuntime.userWorkspacePath
             }
             builder.redirectErrorStream(mergeStderr).start()
-        }.getOrElse {
+        }.getOrElse { error ->
+            AndroidAgentLogger.warnThrottled("shell_start_failed") {
+                "Agent terminal stage=start identity=$identity outcome=error error=${error.javaClass.simpleName} message=${error.message}"
+            }
             ownershipFile.delete()
             return null
         }
@@ -120,6 +142,9 @@ internal class ShellProcessSupervisor(
             processMetadata[process] === metadata && !isClosing
         }
         if (ownership == null || !stillAccepted) {
+            AndroidAgentLogger.warnThrottled("shell_ownership_missing") {
+                "Agent terminal stage=ownership identity=$identity outcome=missing accepted=$stillAccepted"
+            }
             terminateAndReap(process, metadata)
             unregisterProcess(process)
             return null
@@ -239,6 +264,11 @@ internal class ShellProcessSupervisor(
                 "$payload; eta_status=${'$'}?; $cleanupGroup; exit ${'$'}eta_status"
         val treeScript =
             "printf '%s tree\\n' \"${'$'}${'$'}\" > $path; $payload"
+        // 部分 Android 10 机型的 toybox setsid 不识别 -w，直接 exec 会立即失败。
+        // 这类设备走无独立会话的回退路径，否则所有权标记永远写不出来。
+        if (!setsidSupportsWait) {
+            return "$exportOwner; $treeScript"
+        }
         val fallback = if (allowTreeFallback) {
             treeScript
         } else {
