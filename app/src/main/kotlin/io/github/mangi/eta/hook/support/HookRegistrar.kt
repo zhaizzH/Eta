@@ -101,6 +101,11 @@ internal class HookInstallJournal(private val group: String) {
         detail: String? = null
     ) {
         entries += HookInstallEntry(group, id, description, status, detail)
+        // 模块日志只进 LSPosed 自己的日志，排查系统作用域问题需要一条直达 logcat 的记录。
+        android.util.Log.i(
+            "EtaHook",
+            "[$group] $id -> $status" + (detail?.let { " | $it" } ?: ""),
+        )
     }
 }
 

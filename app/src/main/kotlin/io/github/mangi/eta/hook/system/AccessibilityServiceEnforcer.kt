@@ -148,15 +148,16 @@ internal class AccessibilityServiceEnforcer(
                 controlReceiver = it
             }
             try {
-                context.registerReceiver(
-                    receiver,
-                    IntentFilter().apply {
+                PlatformCompat.registerReceiver(
+                    context = context,
+                    receiver = receiver,
+                    filter = IntentFilter().apply {
                         addAction(AccessibilityProtectionProtocol.ACTION_SET)
                         addAction(AccessibilityProtectionProtocol.ACTION_RECOVER)
                     },
-                    AccessibilityProtectionProtocol.PERMISSION,
-                    handler,
-                    Context.RECEIVER_EXPORTED,
+                    permission = AccessibilityProtectionProtocol.PERMISSION,
+                    scheduler = handler,
+                    exported = true,
                 )
                 controlReceiverRegistered = true
             } catch (failure: RuntimeException) {
@@ -196,17 +197,18 @@ internal class AccessibilityServiceEnforcer(
                 }
             }.also { packageReceiver = it }
             try {
-                context.registerReceiver(
-                    receiver,
-                    IntentFilter().apply {
+                PlatformCompat.registerReceiver(
+                    context = context,
+                    receiver = receiver,
+                    filter = IntentFilter().apply {
                         addAction(Intent.ACTION_PACKAGE_ADDED)
                         addAction(Intent.ACTION_PACKAGE_CHANGED)
                         addAction(Intent.ACTION_PACKAGE_REPLACED)
                         addDataScheme("package")
                     },
-                    null,
-                    handler,
-                    Context.RECEIVER_NOT_EXPORTED,
+                    permission = null,
+                    scheduler = handler,
+                    exported = false,
                 )
                 packageReceiverRegistered = true
             } catch (failure: RuntimeException) {
@@ -230,18 +232,19 @@ internal class AccessibilityServiceEnforcer(
                 }
             }.also { lifecycleReceiver = it }
             try {
-                context.registerReceiver(
-                    receiver,
-                    IntentFilter().apply {
+                PlatformCompat.registerReceiver(
+                    context = context,
+                    receiver = receiver,
+                    filter = IntentFilter().apply {
                         addAction(Intent.ACTION_LOCKED_BOOT_COMPLETED)
                         addAction(Intent.ACTION_BOOT_COMPLETED)
                         addAction(Intent.ACTION_USER_UNLOCKED)
                         // 回到解锁态时确认一次真实连接，稳定期间不轮询。
                         addAction(Intent.ACTION_USER_PRESENT)
                     },
-                    null,
-                    handler,
-                    Context.RECEIVER_NOT_EXPORTED,
+                    permission = null,
+                    scheduler = handler,
+                    exported = false,
                 )
                 lifecycleReceiverRegistered = true
             } catch (failure: RuntimeException) {

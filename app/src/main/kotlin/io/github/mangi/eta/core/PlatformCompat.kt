@@ -160,4 +160,32 @@ object PlatformCompat {
             else -> "hans"
         }
     }
+    /**
+     * 注册广播接收器。
+     *
+     * 带 flags 的重载自 API 33 才有；低版本调用它会抛 NoSuchMethodError，
+     * 而该错误不属于 RuntimeException，调用方的 runCatching 也接不住。
+     * 低版本按旧语义注册：带 permission 的接收器已受保护，未带的等价于导出。
+     */
+    fun registerReceiver(
+        context: Context,
+        receiver: android.content.BroadcastReceiver,
+        filter: android.content.IntentFilter,
+        permission: String?,
+        scheduler: android.os.Handler?,
+        exported: Boolean,
+    ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.registerReceiver(
+                receiver,
+                filter,
+                permission,
+                scheduler,
+                if (exported) Context.RECEIVER_EXPORTED else Context.RECEIVER_NOT_EXPORTED,
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            context.registerReceiver(receiver, filter, permission, scheduler)
+        }
+    }
 }

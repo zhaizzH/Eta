@@ -31,20 +31,14 @@ internal object AccessibilityProtectionHooks {
                 classLoader,
                 ModuleConfig.SYSTEM_SERVER_CLASS,
             )
-            val timingsClass = HookSupport.findClassOrNull(
-                classLoader,
-                ModuleConfig.TIMINGS_TRACE_AND_SLOG_CLASS,
-            )
-            val startOtherServices = if (systemServerClass != null && timingsClass != null) {
-                HookSupport.findMethod(systemServerClass, "startOtherServices", timingsClass)
-            } else {
-                null
+            val startOtherServices = systemServerClass?.let { clazz ->
+                HookSupport.findStartOtherServices(classLoader, clazz)
             }
             if (startOtherServices == null) {
                 hooks.missing(
                     id = "system.accessibility-protection",
                     description = "SystemServer.startOtherServices",
-                    detail = "未找到 SystemServer.startOtherServices(TimingsTraceAndSlog)",
+                    detail = "未找到 SystemServer.startOtherServices（含无参签名）",
                 )
                 return@install
             }

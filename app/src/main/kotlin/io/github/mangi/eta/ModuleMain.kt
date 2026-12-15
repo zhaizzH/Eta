@@ -27,6 +27,7 @@ class ModuleMain : XposedModule() {
     private val hookHandles = mutableListOf<HookHandle>()
 
     override fun onModuleLoaded(param: ModuleLoadedParam) {
+        android.util.Log.i("EtaHook", "onModuleLoaded process=${param.processName}")
         currentProcessName = param.processName
         if (!shouldKeepLifecycleCallbacks(param)) {
             detach()
@@ -48,6 +49,7 @@ class ModuleMain : XposedModule() {
     }
 
     override fun onSystemServerStarting(param: SystemServerStartingParam) {
+        android.util.Log.i("EtaHook", "onSystemServerStarting")
         recordInstallation(SystemServerHooks.install(this, logger, param.classLoader))
     }
 
