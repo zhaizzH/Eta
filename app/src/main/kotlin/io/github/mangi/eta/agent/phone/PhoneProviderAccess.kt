@@ -14,6 +14,7 @@ import android.os.IBinder
 import android.os.Process
 import java.lang.reflect.InvocationTargetException
 import java.util.concurrent.atomic.AtomicBoolean
+import android.os.Build
 
 /** 业务层共用同一 Provider 合同；普通授权与 Root 只在连接方式上不同。 */
 internal interface PhoneProviderAccess {
@@ -66,8 +67,16 @@ internal class AppPhoneProviderAccess(
 /** app_process 不注册 App 的 ApplicationThread，必须持有显式的外部 Provider 引用。 */
 internal class RootPhoneProviderAccess(private val userId: Int) : PhoneProviderAccess {
     override val callerPackage = "root"
-    private val attribution =
-        AttributionSource.Builder(Process.myUid()).setPackageName(callerPackage).build()
+    /**
+     * IContentProvider 的来源标识：API 31 起为 AttributionSource，
+     * 更早版本的接口签名用调用方包名，故低版本直接传字符串。
+     */
+    private val attribution: Any =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            AttributionSource.Builder(Process.myUid()).setPackageName(callerPackage).build()
+        } else {
+            callerPackage
+        }
     private val manager =
         Class.forName("android.app.ActivityManager").getMethod("getService").invoke(null)
     private val managerType = Class.forName("android.app.IActivityManager")

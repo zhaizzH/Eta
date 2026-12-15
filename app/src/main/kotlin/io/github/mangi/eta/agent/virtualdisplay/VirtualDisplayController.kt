@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 import org.lsposed.hiddenapibypass.HiddenApiBypass
+import android.os.Build
 
 /**
  * 虚拟屏会话与生命周期中枢。
@@ -683,16 +684,29 @@ internal object VirtualDisplayController {
     ): VirtualDisplay? = runCatching {
         runCatching { HiddenApiBypass.addHiddenApiExemptions("Landroid/hardware/display/") }
         val dm = appContext.getSystemService(DisplayManager::class.java) ?: return@runCatching null
-        val config = VirtualDisplayConfig.Builder(
-            CanvasRoutingPolicy.VIRTUAL_DISPLAY_NAME,
-            width,
-            height,
-            densityDpi,
-        )
-            .setSurface(surface)
-            .setFlags(CanvasRoutingPolicy.TRUSTED_INTERACTIVE_FLAGS)
-            .build()
-        dm.createVirtualDisplay(config)
+        // VirtualDisplayConfig 自 API 34 才存在；低版本用等价的旧重载创建。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val config = VirtualDisplayConfig.Builder(
+                CanvasRoutingPolicy.VIRTUAL_DISPLAY_NAME,
+                width,
+                height,
+                densityDpi,
+            )
+                .setSurface(surface)
+                .setFlags(CanvasRoutingPolicy.TRUSTED_INTERACTIVE_FLAGS)
+                .build()
+            dm.createVirtualDisplay(config)
+        } else {
+            @Suppress("DEPRECATION")
+            dm.createVirtualDisplay(
+                CanvasRoutingPolicy.VIRTUAL_DISPLAY_NAME,
+                width,
+                height,
+                densityDpi,
+                surface,
+                CanvasRoutingPolicy.TRUSTED_INTERACTIVE_FLAGS,
+            )
+        }
     }.getOrNull()
 
     private data class HandoffMoveOutcome(

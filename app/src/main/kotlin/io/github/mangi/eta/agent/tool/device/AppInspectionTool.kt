@@ -4,9 +4,11 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.os.Build
 import io.github.mangi.eta.agent.device.DeviceToolContract
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.mangi.eta.core.PlatformCompat
 
 /** 包详情通过当前用户的 PackageManager 读取，权限列表单独分页。 */
 internal class AppInspectionTool(private val context: Context) {
@@ -24,9 +26,11 @@ internal class AppInspectionTool(private val context: Context) {
         }
         val manager = context.packageManager
         val info = try {
-            manager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(
+            PlatformCompat.packageInfo(
+                manager,
+                packageName,
                 (PackageManager.GET_PERMISSIONS or PackageManager.MATCH_DISABLED_COMPONENTS).toLong(),
-            ))
+            )
         } catch (_: PackageManager.NameNotFoundException) {
             val allVisible = context.checkSelfPermission(Manifest.permission.QUERY_ALL_PACKAGES) == PackageManager.PERMISSION_GRANTED
             return DeviceToolContract.failure(
@@ -67,15 +71,20 @@ internal class AppInspectionTool(private val context: Context) {
             .put("next_permission_offset", if (end < requested.size) end else JSONObject.NULL)
     }
 
-    private fun installSource(manager: PackageManager, packageName: String): JSONObject = try {
-        val source = manager.getInstallSourceInfo(packageName)
-        JSONObject().put("available", true)
-            .put("installing_package", source.installingPackageName ?: JSONObject.NULL)
-            .put("initiating_package", source.initiatingPackageName ?: JSONObject.NULL)
-            .put("originating_package", source.originatingPackageName ?: JSONObject.NULL)
-    } catch (_: PackageManager.NameNotFoundException) {
-        JSONObject().put("available", false).put("code", "INSTALL_SOURCE_UNAVAILABLE")
-    } catch (_: SecurityException) {
-        JSONObject().put("available", false).put("code", "INSTALL_SOURCE_ACCESS_DENIED")
+    private fun installSource(manager: PackageManager, packageName: String): JSONObject {
+        // Android 10 及以下没有安装来源查询接口，按不可用上报而不是伪造结果。
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return JSONObject().put("available", false).put("code", "INSTALL_SOURCE_UNSUPPORTED")
+        }
+        val source = PlatformCompat.installSourceInfo(manager, packageName)
+            ?: return JSONObject().put("available", false).put("code", "INSTALL_SOURCE_UNSUPPORTED")
+        return try {
+            JSONObject().put("available", true)
+                .put("installing_package", source.installingPackageName ?: JSONObject.NULL)
+                .put("initiating_package", source.initiatingPackageName ?: JSONObject.NULL)
+                .put("originating_package", source.originatingPackageName ?: JSONObject.NULL)
+        } catch (_: SecurityException) {
+            JSONObject().put("available", false).put("code", "INSTALL_SOURCE_ACCESS_DENIED")
+        }
     }
 }

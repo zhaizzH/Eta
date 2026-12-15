@@ -9,6 +9,8 @@ import android.content.pm.ResolveInfo
 import android.provider.Settings
 import android.speech.RecognitionService
 import android.speech.SpeechRecognizer
+import io.github.mangi.eta.core.PlatformCompat
+import android.os.Build
 
 internal object SystemSpeechRecognizer {
     fun create(context: Context): SpeechRecognizer? {
@@ -16,6 +18,8 @@ internal object SystemSpeechRecognizer {
         resolveExternalService(appContext)?.let { component ->
             return SpeechRecognizer.createSpeechRecognizer(appContext, component)
         }
+        // 设备内识别接口自 API 31 才提供，低版本只能依赖外部识别服务。
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
         return if (SpeechRecognizer.isOnDeviceRecognitionAvailable(appContext)) {
             SpeechRecognizer.createOnDeviceSpeechRecognizer(appContext)
         } else {
@@ -28,9 +32,10 @@ internal object SystemSpeechRecognizer {
             context.contentResolver,
             VOICE_RECOGNITION_SERVICE,
         )?.let(ComponentName::unflattenFromString)
-        val services = context.packageManager.queryIntentServices(
+        val services = PlatformCompat.queryIntentServices(
+            context.packageManager,
             Intent(RecognitionService.SERVICE_INTERFACE),
-            PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL.toLong()),
+            PackageManager.MATCH_ALL.toLong(),
         )
         return selectExternalService(services, context.packageName, configured)
     }

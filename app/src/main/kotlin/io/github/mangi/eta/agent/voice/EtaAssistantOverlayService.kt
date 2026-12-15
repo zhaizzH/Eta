@@ -438,7 +438,8 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         ).apply {
             gravity = Gravity.BOTTOM or Gravity.START
             dimAmount = 0f
-            setFitInsetsTypes(0)
+            // API 30 起才有 setFitInsetsTypes
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) setFitInsetsTypes(0)
             layoutInDisplayCutoutMode =
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING or
@@ -470,6 +471,8 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
 
     private fun registerSystemBackCallback(view: View) {
         unregisterSystemBackCallback()
+        // 返回键分发器自 API 33 才有；低版本由窗口按键回调处理。
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         val dispatcher = view.findOnBackInvokedDispatcher()
         if (dispatcher == null) {
             AndroidAgentLogger.warn("Eta assistant overlay back dispatcher unavailable")
@@ -489,7 +492,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         val callback = backInvokedCallback
         backInvokedDispatcher = null
         backInvokedCallback = null
-        if (dispatcher != null && callback != null) {
+        if (dispatcher != null && callback != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             dispatcher.unregisterOnBackInvokedCallback(callback)
         }
     }
@@ -863,7 +866,10 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
             creatorOptions.toBundle(),
         )
         val senderOptions = ActivityOptions.makeBasic().apply {
-            pendingIntentBackgroundActivityStartMode = conversationHandoffStartMode()
+            // 后台启动模式覆盖自 API 34 才有，低版本没有该开关。
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                pendingIntentBackgroundActivityStartMode = conversationHandoffStartMode()
+            }
         }
         runCatching { pendingIntent.send(this, 0, null, null, null, null, senderOptions.toBundle()) }
             .onFailure {

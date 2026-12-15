@@ -9,6 +9,8 @@ import android.os.Bundle
 import android.graphics.Bitmap
 import android.service.voice.VoiceInteractionSession
 import android.view.View
+import io.github.mangi.eta.agent.runtime.ipc.BundleCompat
+import io.github.mangi.eta.core.PlatformCompat
 
 /**
  * 系统数字助理的入口桥接。
@@ -31,10 +33,13 @@ internal class EtaVoiceInteractionSession(context: Context) : VoiceInteractionSe
     override fun onCreate() {
         super.onCreate()
         setUiEnabled(false)
-        context.registerReceiver(
-            controlReceiver,
-            IntentFilter(ACTION_HIDE_FOR_FOREGROUND_OPERATION),
-            Context.RECEIVER_NOT_EXPORTED,
+        PlatformCompat.registerReceiver(
+            context = context,
+            receiver = controlReceiver,
+            filter = IntentFilter(ACTION_HIDE_FOR_FOREGROUND_OPERATION),
+            permission = null,
+            scheduler = null,
+            exported = false,
         )
     }
 
@@ -51,7 +56,9 @@ internal class EtaVoiceInteractionSession(context: Context) : VoiceInteractionSe
         shown = false
         screenContext = EtaAssistantScreenContexts.begin(
             showFlags,
-            args?.getParcelableArrayList(KEY_FOREGROUND_ACTIVITIES, ComponentName::class.java).orEmpty(),
+            args?.let {
+                BundleCompat.parcelableArrayList(it, KEY_FOREGROUND_ACTIVITIES, ComponentName::class.java)
+            }.orEmpty(),
         )
     }
 

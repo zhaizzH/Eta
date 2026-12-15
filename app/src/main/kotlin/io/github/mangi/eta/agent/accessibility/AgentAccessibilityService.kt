@@ -8,6 +8,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.util.SparseArray
 import android.graphics.Path
 import android.graphics.Point
 import android.graphics.Rect
@@ -276,8 +277,24 @@ class AgentAccessibilityService : AccessibilityService() {
         if (point.x > 0 && point.y > 0) point.x to point.y else null
     }.getOrNull()
 
+    /**
+     * 按显示器分组的窗口列表。
+     *
+     * 多显示器查询自 API 30 才提供；低版本系统本身只有默认显示器，
+     * 用单屏窗口列表补齐同一结构即可。
+     */
+    private val windowsByDisplay: SparseArray<List<AccessibilityWindowInfo>>
+        get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            windowsOnAllDisplays
+        } else {
+            @Suppress("DEPRECATION")
+            SparseArray<List<AccessibilityWindowInfo>>(1).apply {
+                put(android.view.Display.DEFAULT_DISPLAY, windows.orEmpty())
+            }
+        }
+
     private fun selectedWindowOnDisplay(displayId: Int): AccessibilityWindowInfo? =
-        windowsOnAllDisplays.get(displayId).orEmpty()
+        windowsByDisplay.get(displayId).orEmpty()
             .asSequence()
             .filter { window ->
                 window.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY &&
@@ -301,7 +318,7 @@ class AgentAccessibilityService : AccessibilityService() {
         runAccessibilityQuery {
             var inspectedRoot = false
             var hasUnknownRelevantWindow = false
-            val displayWindows = windowsOnAllDisplays.get(android.view.Display.DEFAULT_DISPLAY).orEmpty()
+        val displayWindows = windowsByDisplay.get(android.view.Display.DEFAULT_DISPLAY).orEmpty()
             for (window in displayWindows) {
                 queryExecutor.ensureActive()
                 val root = window.root
@@ -386,7 +403,13 @@ class AgentAccessibilityService : AccessibilityService() {
         ) { observation ->
             // 系统可能在滚动后清掉节点缓存，source 必须复制事件后在后台解析。
             val eventCopy = try {
-                AccessibilityEvent(event)
+                // 复制构造器自 API 30 才有；低版本用等价的 obtain 复制入口。
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    AccessibilityEvent(event)
+                } else {
+                    @Suppress("DEPRECATION")
+                    AccessibilityEvent.obtain(event)
+                }
             } catch (error: RuntimeException) {
                 AndroidAgentLogger.warnThrottled("scroll_event_copy") {
                     "Agent accessibility action=observe_scroll_event " +
@@ -405,8 +428,13 @@ class AgentAccessibilityService : AccessibilityService() {
     }
 
     private fun resolveScrollSignal(event: AccessibilityEvent): ScrollSignal? {
+        // 多来源记录的索引式读取是 API 33 接口；低版本退回单来源读取。
         val source = try {
-            event.getSource(0)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                event.getSource(0)
+            } else {
+                event.source
+            }
         } catch (error: RuntimeException) {
             AndroidAgentLogger.warnThrottled("scroll_event_source") {
                 "Agent accessibility action=resolve_scroll_event " +
@@ -426,7 +454,7 @@ class AgentAccessibilityService : AccessibilityService() {
             maxScrollY = event.maxScrollY,
             fromIndex = event.fromIndex,
             toIndex = event.toIndex,
-            sourceUniqueId = source.uniqueId.orEmpty(),
+            sourceUniqueId = AccessibilityCompat.uniqueId(source).orEmpty(),
             sourceViewId = source.viewIdResourceName.orEmpty(),
             sourceClassName = source.className?.toString().orEmpty(),
             sourceBounds = source.boundsInScreenRect(),
@@ -1007,6 +1035,10 @@ class AgentAccessibilityService : AccessibilityService() {
     fun imeEnter(
         displayId: Int = android.view.Display.DEFAULT_DISPLAY,
     ): NodeActionResult {
+        // 输入法回车动作自 API 30 才有无障碍动作 ID，低版本无法通过无障碍派发。
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return NodeActionResult.failure("UNSUPPORTED", "当前系统版本不支持无障碍回车动作")
+        }
         val connectionToken = serviceToken
         val node = runAccessibilityQuery { findFocusedEditableNode(displayId) }
             ?: return NodeActionResult.failure("NO_FOCUSED_EDITABLE", "没有获得输入焦点的可编辑节点")
@@ -1314,7 +1346,13 @@ class AgentAccessibilityService : AccessibilityService() {
             }
             val gesture = runCatching {
                 GestureDescription.Builder().apply {
+                    // 指定手势目标显示器自 API 30 才有；低版本只有默认显示器可用。
                     if (displayId != android.view.Display.DEFAULT_DISPLAY) {
+                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                            throw UnsupportedOperationException(
+                                "当前系统版本不支持指定显示器的触控手势",
+                            )
+                        }
                         setDisplayId(displayId)
                     }
                     addStroke(GestureDescription.StrokeDescription(path, 0, durationMs))
@@ -1716,10 +1754,10 @@ class AgentAccessibilityService : AccessibilityService() {
             password = password,
         )
 
-        private fun AccessibilityNodeInfo.toIdentity(): AccessibilityNodeIdentity =
-            AccessibilityNodeIdentity(
-                uniqueId = uniqueId.orEmpty(),
-                windowId = windowId,
+private fun AccessibilityNodeInfo.toIdentity(): AccessibilityNodeIdentity =
+    AccessibilityNodeIdentity(
+        uniqueId = AccessibilityCompat.uniqueIdOrEmpty(this),
+        windowId = windowId,
                 packageName = packageName?.toString().orEmpty(),
                 className = className?.toString().orEmpty(),
                 viewId = viewIdResourceName.orEmpty(),
@@ -1758,7 +1796,7 @@ class AgentAccessibilityService : AccessibilityService() {
             if (!runCatching { node.refresh() }.getOrDefault(false)) return null
             if (!node.isVisibleToUser || !node.isEnabled) return null
             val refreshedIdentity = AccessibilityNodeIdentity(
-                uniqueId = node.uniqueId.orEmpty(),
+                uniqueId = AccessibilityCompat.uniqueId(node).orEmpty(),
                 windowId = node.windowId,
                 packageName = node.packageName?.toString().orEmpty(),
                 className = node.className?.toString().orEmpty(),
@@ -1782,7 +1820,7 @@ class AgentAccessibilityService : AccessibilityService() {
             fun capture(node: AccessibilityNodeInfo): NodeActionTarget = NodeActionTarget(
                 node = node,
                 identity = AccessibilityNodeIdentity(
-                    uniqueId = node.uniqueId.orEmpty(),
+                    uniqueId = AccessibilityCompat.uniqueId(node).orEmpty(),
                     windowId = node.windowId,
                     packageName = node.packageName?.toString().orEmpty(),
                     className = node.className?.toString().orEmpty(),

@@ -8,6 +8,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognitionService
 import android.speech.SpeechRecognizer
 import io.github.mangi.eta.agent.voice.asr.SystemSpeechRecognizer
+import android.os.Build
 
 /**
  * Android 助理角色要求声明识别服务。Eta 自身只使用在线语音识别；若系统调用该兼容入口，则委托给外部 ASR。
@@ -112,15 +113,23 @@ class EtaRecognitionService : RecognitionService() {
         override fun onEvent(eventType: Int, params: Bundle) = Unit
 
         override fun onSegmentResults(segmentResults: Bundle) {
+            // 分段识别回调自 API 33 才有，低版本系统不会调用该入口。
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
             runCatching { callback.segmentResults(segmentResults) }
         }
 
         override fun onEndOfSegmentedSession() {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                releaseRecognizer(callback)
+                return
+            }
             runCatching { callback.endOfSegmentedSession() }
             releaseRecognizer(callback)
         }
 
         override fun onLanguageDetection(results: Bundle) {
+            // 语种检测回调自 API 34 才有。
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
             runCatching { callback.languageDetection(results) }
         }
     }

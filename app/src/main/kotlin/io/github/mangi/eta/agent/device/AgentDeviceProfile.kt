@@ -44,7 +44,20 @@ internal data class AgentDeviceProfile(
             model = Build.MODEL.orEmpty(),
             androidRelease = Build.VERSION.RELEASE.orEmpty(),
             sdkInt = Build.VERSION.SDK_INT,
-            socModel = Build.SOC_MODEL.orEmpty().takeUnless { it.equals("unknown", ignoreCase = true) }.orEmpty(),
+            socModel = readSocModel(),
         )
+
+        /**
+         * SoC 型号名。[Build.SOC_MODEL] 自 API 31 才存在，低版本直接用该字段会抛
+         * [NoSuchFieldError]；此时退回 [Build.HARDWARE]，它在所有版本上都有值。
+         */
+        private fun readSocModel(): String {
+            val raw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                Build.SOC_MODEL
+            } else {
+                Build.HARDWARE
+            }
+            return raw.orEmpty().takeUnless { it.equals("unknown", ignoreCase = true) }.orEmpty()
+        }
     }
 }

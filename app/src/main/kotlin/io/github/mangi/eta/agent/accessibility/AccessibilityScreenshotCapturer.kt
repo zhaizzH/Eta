@@ -1,5 +1,7 @@
 package io.github.mangi.eta.agent.accessibility
 
+import android.os.Build
+
 import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.graphics.Bitmap
@@ -30,6 +32,10 @@ internal class AccessibilityScreenshotCapturer(
 
     fun captureDisplayScreenshot(displayId: Int): AgentAccessibilityService.ScreenshotCaptureResult {
         if (Looper.myLooper() == Looper.getMainLooper()) {
+            return AgentAccessibilityService.ScreenshotCaptureResult.unavailable()
+        }
+        // 无障碍截图接口自 API 30 才提供，低版本没有等价能力。
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             return AgentAccessibilityService.ScreenshotCaptureResult.unavailable()
         }
         val latch = CountDownLatch(1)
@@ -87,6 +93,12 @@ internal class AccessibilityScreenshotCapturer(
                 runCatching { onWindowsSubmitted?.invoke() }
             }
         }
+        // 逐窗口截图自 API 34 才提供；低版本退化为整屏截图，无法按窗口排除 overlay。
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            return captureDisplayScreenshot(android.view.Display.DEFAULT_DISPLAY).also {
+                signalWindowsSubmitted()
+            }
+        }
         if (Looper.myLooper() == Looper.getMainLooper()) {
             return AgentAccessibilityService.ScreenshotCaptureResult.unavailable().also { signalWindowsSubmitted() }
         }
@@ -122,7 +134,9 @@ internal class AccessibilityScreenshotCapturer(
                 active = window.isActive,
                 focused = window.isFocused,
                 resolvedPackage = windowPackages[window.id],
+
                 ownPackage = service.packageName,
+
                 excludedPackages = excludedPackages,
             )
         }
@@ -282,8 +296,10 @@ internal class AccessibilityScreenshotCapturer(
         )
     }
 
-    private fun convertToSoftwareBitmap(screenshot: AccessibilityService.ScreenshotResult): Bitmap? =
-        screenshot.hardwareBuffer.use { hardwareBuffer ->
+    private fun convertToSoftwareBitmap(screenshot: AccessibilityService.ScreenshotResult): Bitmap? {
+        // HardwareBuffer 转换自 API 30 才有，低版本截图接口本身也不可用。
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        return screenshot.hardwareBuffer.use { hardwareBuffer ->
             val wrapped = Bitmap.wrapHardwareBuffer(hardwareBuffer, screenshot.colorSpace)
                 ?: return@use null
             try {
@@ -298,6 +314,7 @@ internal class AccessibilityScreenshotCapturer(
                 }
             }
         }
+    }
 
     private fun mergeScreenshots(
         screenshots: Map<Int, Pair<Bitmap, Rect>>,

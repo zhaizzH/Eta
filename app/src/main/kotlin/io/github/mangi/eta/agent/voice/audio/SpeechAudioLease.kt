@@ -13,6 +13,7 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.core.AppStrings
 import java.io.Closeable
 import kotlinx.coroutines.CancellationException
+import io.github.mangi.eta.core.PlatformCompat
 
 /** 只协调本进程的录音和播放；所有入口共用一个租约，资源仍由入口生命周期持有。 */
 /**
@@ -40,10 +41,17 @@ internal class SpeechAudioLease(
         current?.interrupt?.invoke()
         current = this
         try {
-            context.registerReceiver(receiver, IntentFilter().apply {
-                addAction(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
-                if (interruptOnScreenOff) addAction(Intent.ACTION_SCREEN_OFF)
-            }, Context.RECEIVER_NOT_EXPORTED)
+            PlatformCompat.registerReceiver(
+                context = context,
+                receiver = receiver,
+                filter = IntentFilter().apply {
+                    addAction(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+                    if (interruptOnScreenOff) addAction(Intent.ACTION_SCREEN_OFF)
+                },
+                permission = null,
+                scheduler = null,
+                exported = false,
+            )
             registered = true
             if (playback) requestPlaybackFocus(beforeFocus)
         } catch (error: RuntimeException) {

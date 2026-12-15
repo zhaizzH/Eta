@@ -9,6 +9,20 @@ import io.github.mangi.eta.agent.device.ScrollAxis
 import io.github.mangi.eta.agent.device.ScrollAxisContract
 import io.github.mangi.eta.agent.device.ScrollDirection
 import io.github.mangi.eta.agent.device.ScrollEvidenceContract
+import android.os.Build
+
+/**
+ * 按方向滚动动作的 ID。
+ *
+ * 该动作自 API 34 才由系统定义；低版本用 -1 表示"不存在该动作"，
+ * 避免直接读取字段在多版本上解析失败。
+ */
+internal val SCROLL_IN_DIRECTION_ACTION_ID: Int =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_IN_DIRECTION.id
+    } else {
+        -1
+    }
 
 internal data class ScrollCandidate(
     val node: AccessibilityNodeInfo,
@@ -72,7 +86,7 @@ internal data class ScrollTargetIdentity(
 ) {
     companion object {
         fun from(node: AccessibilityNodeInfo): ScrollTargetIdentity = ScrollTargetIdentity(
-            uniqueId = node.uniqueId.orEmpty(),
+            uniqueId = AccessibilityCompat.uniqueId(node).orEmpty(),
             viewId = node.viewIdResourceName.orEmpty(),
             className = node.className?.toString().orEmpty(),
             bounds = Rect().also(node::getBoundsInScreen),
@@ -99,9 +113,9 @@ internal object AccessibilityScrollHeuristics {
         AccessibilityNodeInfo.AccessibilityAction.ACTION_PAGE_UP.id,
         AccessibilityNodeInfo.AccessibilityAction.ACTION_PAGE_DOWN.id,
         AccessibilityNodeInfo.AccessibilityAction.ACTION_PAGE_LEFT.id,
-        AccessibilityNodeInfo.AccessibilityAction.ACTION_PAGE_RIGHT.id,
-        AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_IN_DIRECTION.id,
-    )
+          AccessibilityNodeInfo.AccessibilityAction.ACTION_PAGE_RIGHT.id,
+          SCROLL_IN_DIRECTION_ACTION_ID,
+      )
 
     private val VERTICAL_DIRECTION_ACTION_IDS = setOf(
         AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP.id,
@@ -216,7 +230,7 @@ internal object AccessibilityScrollHeuristics {
                 )
             }
         }
-        val inDirection = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_IN_DIRECTION.id
+        val inDirection = SCROLL_IN_DIRECTION_ACTION_ID
         if (inDirection in actionIds) {
             val args = Bundle().apply {
                 putInt(
@@ -265,7 +279,7 @@ internal object AccessibilityScrollHeuristics {
                 if (!node.isVisibleToUser) return
                 val bounds = node.boundsInScreenRect()
                 val key = buildString {
-                    append(node.uniqueId.orEmpty())
+                    append(AccessibilityCompat.uniqueId(node).orEmpty())
                     append('|')
                     append(node.className?.toString().orEmpty())
                     append('|')
@@ -276,7 +290,7 @@ internal object AccessibilityScrollHeuristics {
                     append(node.contentDescription?.toString().orEmpty().take(80))
                 }
                 if (
-                    node.uniqueId?.isNotBlank() == true ||
+                    AccessibilityCompat.uniqueId(node)?.isNotBlank() == true ||
                     node.viewIdResourceName?.isNotBlank() == true ||
                     node.text?.isNotBlank() == true ||
                     node.contentDescription?.isNotBlank() == true
@@ -338,7 +352,7 @@ internal object AccessibilityScrollHeuristics {
                 AccessibilityNodeInfo.ACTION_SCROLL_FORWARD in actions ||
                     AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD in actions
                 ) -> 2
-            AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_IN_DIRECTION.id in actions -> 1
+            SCROLL_IN_DIRECTION_ACTION_ID in actions -> 1
             else -> 0
         }
     }
