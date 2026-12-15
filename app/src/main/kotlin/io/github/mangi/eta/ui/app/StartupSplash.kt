@@ -5,6 +5,7 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.AnimatorSet
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
+import android.os.Build
 import android.view.View
 import android.view.ViewTreeObserver
 import android.view.animation.PathInterpolator
@@ -50,7 +51,10 @@ private class StartupSplash(
         activity.lifecycle.addObserver(this)
         // 外观配置异步读取完成后才允许首帧，避免系统启动画面先退到空白窗口。
         content.viewTreeObserver.addOnPreDrawListener(this)
-        activity.splashScreen.setOnExitAnimationListener(::onSplashScreenExit)
+        // API 31 起才有系统启动画面接口；低版本由窗口背景直接承接首帧，无需退场动画。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            activity.splashScreen.setOnExitAnimationListener(::onSplashScreenExit)
+        }
     }
 
     override fun onPreDraw(): Boolean {
@@ -60,6 +64,7 @@ private class StartupSplash(
     }
 
     private fun onSplashScreenExit(splashScreenView: SplashScreenView) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
         if (!ValueAnimator.areAnimatorsEnabled()) {
             splashScreenView.remove()
             return
@@ -109,14 +114,16 @@ private class StartupSplash(
         exitAnimator = null
         val splashView = activeSplashView ?: return
         activeSplashView = null
-        splashView.remove()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) splashView.remove()
     }
 
     override fun onDestroy(owner: LifecycleOwner) {
         if (content.viewTreeObserver.isAlive) {
             content.viewTreeObserver.removeOnPreDrawListener(this)
         }
-        activity.splashScreen.clearOnExitAnimationListener()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            activity.splashScreen.clearOnExitAnimationListener()
+        }
         exitAnimator?.cancel()
         removeActiveSplashView()
         activity.lifecycle.removeObserver(this)

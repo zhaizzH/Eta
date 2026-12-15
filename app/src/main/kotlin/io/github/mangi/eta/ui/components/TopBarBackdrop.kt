@@ -20,12 +20,19 @@ import top.yukonga.miuix.kmp.blur.ProgressiveBlur
 import top.yukonga.miuix.kmp.blur.progressiveTextureBlur
 import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
+import android.os.Build
 
 internal val BarBackdropOverhang = 20.dp
 
 @Composable
 internal fun progressiveTopBarBackdrop(backdrop: Backdrop?): Backdrop? =
-    backdrop.takeIf { LocalAppearanceSettings.current.progressiveBlurEnabled && isRuntimeShaderSupported() }
+    backdrop.takeIf {
+        // 渐进模糊依赖 API 33 的 RuntimeShader；更低版本一律走不透明渐变回退，
+        // 否则顶栏透明会让对话内容透上来与标题叠字。
+        LocalAppearanceSettings.current.progressiveBlurEnabled &&
+            isRuntimeShaderSupported() &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    }
 
 @Composable
 internal fun TopBarBackdrop(

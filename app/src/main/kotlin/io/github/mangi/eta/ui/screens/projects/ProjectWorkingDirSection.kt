@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
+import io.github.mangi.eta.core.PlatformCompat
 import io.github.mangi.eta.agent.terminal.TerminalDirectoryBrowser
 import io.github.mangi.eta.agent.terminal.TerminalEnvironment
 import io.github.mangi.eta.agent.terminal.TerminalExecutionContext
@@ -237,7 +238,7 @@ internal fun ProjectWorkingDirSection(
                         PreviewText(stringResource(R.string.project_working_dir_linux_preview, linuxMapped), highlighted = true)
                     androidPath != null -> {
                         PreviewText(stringResource(R.string.project_working_dir_not_in_linux))
-                        if (TerminalRuntime.rootAvailable || Environment.isExternalStorageManager()) {
+                        if (TerminalRuntime.rootAvailable || PlatformCompat.hasAllFilesAccess(context)) {
                             ChoiceChip(
                                 text = stringResource(R.string.project_working_dir_add_mount),
                                 selected = false,

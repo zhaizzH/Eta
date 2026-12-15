@@ -2,6 +2,7 @@ package io.github.mangi.eta.ui
 
 import android.app.UiModeManager
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.view.MotionEvent
 import android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
@@ -32,6 +33,7 @@ import java.util.Collections
 import java.util.IdentityHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import io.github.mangi.eta.ui.layout.CompatImeInsetsProvider
 
 class MainActivity : ComponentActivity() {
     private var launchRequests by mutableStateOf(MainActivityLaunchRequests())
@@ -75,6 +77,7 @@ class MainActivity : ComponentActivity() {
                     provideGlassHost = true,
                     onResolvedDarkModeChange = ::updateSystemBars,
                 ) {
+                    CompatImeInsetsProvider {
                     AgentAppRoot(
                         assistantConversationKey = launchRequests.assistantConversationKey,
                         requestedConversationId = launchRequests.conversationId,
@@ -118,10 +121,11 @@ class MainActivity : ComponentActivity() {
                             if (opened) {
                                 EtaAssistantOverlayService.notifyHandoffReady(this@MainActivity)
                             }
-                        },
-                    )
-                }
-            }
+                          },
+                      )
+                    }
+                  }
+              }
             contentReady = true
         }
     }
@@ -184,6 +188,8 @@ class MainActivity : ComponentActivity() {
 
     // 清除旧版本持久化的应用级夜间模式覆盖，避免系统改写 Configuration.uiMode 触发窗口闪烁或污染跟随系统判定。
     private fun clearLegacyApplicationNightModeOverride() {
+        // 应用级夜间模式覆盖自 API 31 引入，低版本无此机制也无需清理。
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
         getSystemService(UiModeManager::class.java)
             ?.setApplicationNightMode(UiModeManager.MODE_NIGHT_AUTO)
     }

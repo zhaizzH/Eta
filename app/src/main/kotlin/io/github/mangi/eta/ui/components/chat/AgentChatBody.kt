@@ -147,6 +147,8 @@ import io.github.mangi.eta.ui.components.color
 import io.github.mangi.eta.ui.components.rememberGlassBackdrop
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import io.github.mangi.eta.ui.layout.LocalCompatImeBottomPx
+import android.os.Build
 
 /**
  * 聊天主体：消息流 + 底部输入框。
@@ -265,6 +267,14 @@ internal fun AgentChatBody(
 
     SpeechPlaybackHost {
         SpeechAutoReadAloud(messages = messages, isStreaming = isStreaming)
+        val compatImePx = LocalCompatImeBottomPx.current
+        // Android 10 不派发 IME Insets，只能按实测键盘高度让出空间。只给底部栏加内边距会被
+        // 系统的 adjustResize 平移抵消（系统按焦点控件重算平移量），必须让整个聊天主体一起让位。
+        val compatImePadding = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R && compatImePx > 0) {
+            Modifier.padding(bottom = with(density) { compatImePx.toDp() })
+        } else {
+            Modifier
+        }
         AgentChatScaffold(
             visibleMessages = visibleMessages,
             hasMessages = visibleMessages.isNotEmpty() || hasEarlierMessages,
@@ -334,7 +344,7 @@ internal fun AgentChatBody(
             topInset = topInset,
             emptyContent = emptyContent,
             inputPlaceholderOverride = inputPlaceholderOverride,
-            modifier = modifier,
+            modifier = modifier.then(compatImePadding),
         )
     }
 }
@@ -1153,7 +1163,14 @@ internal fun AgentChatBottomBar(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (imeAvoidanceEnabled) Modifier.imePadding() else Modifier),
+            .then(
+                when {
+                    !imeAvoidanceEnabled -> Modifier
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> Modifier.imePadding()
+                    // Android 10 由 AgentChatBody 整体让出键盘高度，底部栏无需再单独上移。
+                    else -> Modifier
+                },
+            ),
     ) {
         // 底部以连续垂直渐隐承接悬浮输入胶囊，避免一整块不透明实心矩形把消息流生硬截断。
         Box(

@@ -41,6 +41,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
+import io.github.mangi.eta.core.PlatformCompat
 import io.github.mangi.eta.agent.terminal.linux.SharedFolderMount
 import io.github.mangi.eta.agent.terminal.linux.SharedFolderMounts
 import io.github.mangi.eta.agent.terminal.ShellProcessSupervisor
@@ -96,7 +97,7 @@ internal fun SharedFoldersScreen(
     if (removeTarget != null) retainedRemoveTarget = removeTarget
     var notice by remember { mutableStateOf<String?>(null) }
     val publicAccessLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        if (Environment.isExternalStorageManager()) {
+        if (PlatformCompat.hasAllFilesAccess(context)) {
             pickerSession += 1
             showPicker = true
         } else {
@@ -117,7 +118,7 @@ internal fun SharedFoldersScreen(
     LaunchedEffect(Unit) { refreshSources(mounts) }
 
     val onAddMountClick: () -> Unit = {
-        if (TerminalRuntime.rootAvailable || Environment.isExternalStorageManager()) {
+        if (TerminalRuntime.rootAvailable || PlatformCompat.hasAllFilesAccess(context)) {
             pickerSession += 1
             showPicker = true
         } else {

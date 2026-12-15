@@ -14,6 +14,7 @@ import androidx.compose.runtime.setValue
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.accessibility.AgentAccessibilityService
 import io.github.mangi.eta.agent.device.DeviceLocationProvider
+import io.github.mangi.eta.core.PlatformCompat
 import io.github.mangi.eta.agent.device.RootAccess
 import io.github.mangi.eta.ui.model.PermissionGroupUi
 import io.github.mangi.eta.ui.model.PermissionHealthItemUi
@@ -62,9 +63,9 @@ private fun buildPermissionHealthState(context: Context): PermissionHealthUiStat
     val rootEnabled = RootAccess.isGranted
     val notificationsEnabled = context.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled()
     val exactAlarmEnabled = runCatching {
-        context.getSystemService(AlarmManager::class.java)?.canScheduleExactAlarms() == true
+        PlatformCompat.canScheduleExactAlarms(context.getSystemService(AlarmManager::class.java))
     }.getOrDefault(false)
-    val allFilesEnabled = Environment.isExternalStorageManager()
+    val allFilesEnabled = PlatformCompat.hasAllFilesAccess(context)
     val microphoneEnabled = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     val locationAccess = DeviceLocationProvider.accessState(context)
     val notificationHistoryEnabled = io.github.mangi.eta.agent.device.AgentNotificationHistoryService.isEnabled(context)
