@@ -1,6 +1,7 @@
 package io.github.mangi.eta.agent.accessibility
 
 import android.app.BroadcastOptions
+import android.os.Build
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -113,19 +114,33 @@ internal object AccessibilityProtectionClient {
 
         try {
             // Android 14 起广播默认不共享发送者身份；保护后端必须取得真实 UID 才接受请求。
-            val options = BroadcastOptions.makeBasic()
-                .setShareIdentityEnabled(true)
-                .toBundle()
-            context.sendOrderedBroadcast(
-                intent,
-                null,
-                options,
-                resultReceiver,
-                scheduler,
-                AccessibilityProtectionProtocol.RESULT_UNAVAILABLE,
-                null,
-                null,
-            )
+            // 低版本没有身份共享开关，也没有带选项的发送重载，直接使用原始重载。
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val options = BroadcastOptions.makeBasic()
+                    .setShareIdentityEnabled(true)
+                    .toBundle()
+                context.sendOrderedBroadcast(
+                    intent,
+                    null,
+                    options,
+                    resultReceiver,
+                    scheduler,
+                    AccessibilityProtectionProtocol.RESULT_UNAVAILABLE,
+                    null,
+                    null,
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                context.sendOrderedBroadcast(
+                    intent,
+                    null,
+                    resultReceiver,
+                    scheduler,
+                    AccessibilityProtectionProtocol.RESULT_UNAVAILABLE,
+                    null,
+                    null,
+                )
+            }
         } catch (_: RuntimeException) {
             scheduler.post {
                 onResult(

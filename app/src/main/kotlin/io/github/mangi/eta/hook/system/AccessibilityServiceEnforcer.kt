@@ -1,5 +1,7 @@
 package io.github.mangi.eta.hook.system
 
+import android.os.Build
+
 import android.Manifest
 import android.content.BroadcastReceiver
 import android.content.ComponentName
@@ -17,6 +19,7 @@ import android.os.UserManager
 import android.provider.Settings
 import io.github.mangi.eta.agent.accessibility.AccessibilityProtectionProtocol
 import io.github.mangi.eta.core.ModuleLogger
+import io.github.mangi.eta.core.PlatformCompat
 import io.github.mangi.eta.core.safeLogType
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -144,15 +147,16 @@ internal class AccessibilityServiceEnforcer(
                 controlReceiver = it
             }
             try {
-                context.registerReceiver(
-                    receiver,
-                    IntentFilter().apply {
+                PlatformCompat.registerReceiver(
+                    context = context,
+                    receiver = receiver,
+                    filter = IntentFilter().apply {
                         addAction(AccessibilityProtectionProtocol.ACTION_SET)
                         addAction(AccessibilityProtectionProtocol.ACTION_RECOVER)
                     },
-                    AccessibilityProtectionProtocol.PERMISSION,
-                    handler,
-                    Context.RECEIVER_EXPORTED,
+                    permission = AccessibilityProtectionProtocol.PERMISSION,
+                    scheduler = handler,
+                    exported = true,
                 )
                 controlReceiverRegistered = true
             } catch (failure: RuntimeException) {
@@ -192,17 +196,18 @@ internal class AccessibilityServiceEnforcer(
                 }
             }.also { packageReceiver = it }
             try {
-                context.registerReceiver(
-                    receiver,
-                    IntentFilter().apply {
+                PlatformCompat.registerReceiver(
+                    context = context,
+                    receiver = receiver,
+                    filter = IntentFilter().apply {
                         addAction(Intent.ACTION_PACKAGE_ADDED)
                         addAction(Intent.ACTION_PACKAGE_CHANGED)
                         addAction(Intent.ACTION_PACKAGE_REPLACED)
                         addDataScheme("package")
                     },
-                    null,
-                    handler,
-                    Context.RECEIVER_NOT_EXPORTED,
+                    permission = null,
+                    scheduler = handler,
+                    exported = false,
                 )
                 packageReceiverRegistered = true
             } catch (failure: RuntimeException) {
@@ -226,18 +231,19 @@ internal class AccessibilityServiceEnforcer(
                 }
             }.also { lifecycleReceiver = it }
             try {
-                context.registerReceiver(
-                    receiver,
-                    IntentFilter().apply {
+                PlatformCompat.registerReceiver(
+                    context = context,
+                    receiver = receiver,
+                    filter = IntentFilter().apply {
                         addAction(Intent.ACTION_LOCKED_BOOT_COMPLETED)
                         addAction(Intent.ACTION_BOOT_COMPLETED)
                         addAction(Intent.ACTION_USER_UNLOCKED)
                         // 回到解锁态时确认一次真实连接，稳定期间不轮询。
                         addAction(Intent.ACTION_USER_PRESENT)
                     },
-                    null,
-                    handler,
-                    Context.RECEIVER_NOT_EXPORTED,
+                    permission = null,
+                    scheduler = handler,
+                    exported = false,
                 )
                 lifecycleReceiverRegistered = true
             } catch (failure: RuntimeException) {
@@ -276,7 +282,13 @@ internal class AccessibilityServiceEnforcer(
     private fun createControlReceiver(): BroadcastReceiver = object : BroadcastReceiver() {
         override fun onReceive(receiverContext: Context, intent: Intent) {
             // 保护控制只信任系统附带的发送者 UID。
-            val senderUid = sentFromUid
+            // 发送者 UID 自 API 34 才由系统附带；更低版本拿不到该值，
+            // 由接收器注册时的签名级权限保证调用方身份，这里用 null 表示"未提供"。
+            val senderUid: Int? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                sentFromUid
+            } else {
+                null
+            }
             val ordered = isOrderedBroadcast
             val action = intent.action
             val protocolVersion = intent.getIntExtra(
@@ -326,7 +338,7 @@ internal class AccessibilityServiceEnforcer(
         action: String?,
         ordered: Boolean,
         protocolVersion: Int,
-        senderUid: Int,
+        senderUid: Int?,
         requestedEnabled: Boolean,
     ): Int {
         if (
@@ -733,10 +745,7 @@ internal class AccessibilityServiceEnforcer(
     private fun isExpectedServiceValid(context: Context): Boolean {
         val directBootFlags = directBootFlags()
         val serviceInfo = try {
-            context.packageManager.getServiceInfo(
-                SERVICE_COMPONENT,
-                PackageManager.ComponentInfoFlags.of(directBootFlags.toLong()),
-            )
+            PlatformCompat.serviceInfo(context.packageManager, SERVICE_COMPONENT, directBootFlags.toLong())
         } catch (_: PackageManager.NameNotFoundException) {
             return false
         } catch (failure: RuntimeException) {
@@ -756,14 +765,11 @@ internal class AccessibilityServiceEnforcer(
         context: Context,
         ordered: Boolean,
         protocolVersion: Int,
-        senderUid: Int,
+        senderUid: Int?,
     ): Boolean {
         val directBootFlags = directBootFlags()
         val applicationInfo = try {
-            context.packageManager.getApplicationInfo(
-                APP_PACKAGE,
-                PackageManager.ApplicationInfoFlags.of(directBootFlags.toLong()),
-            )
+            PlatformCompat.applicationInfo(context.packageManager, APP_PACKAGE, directBootFlags.toLong())
         } catch (_: PackageManager.NameNotFoundException) {
             return false
         } catch (failure: RuntimeException) {
@@ -819,6 +825,7 @@ internal class AccessibilityServiceEnforcer(
 
     private companion object {
         const val APP_PACKAGE = "io.github.mangi.eta"
+
         const val SERVICE_CLASS =
             "io.github.mangi.eta.agent.accessibility.AgentAccessibilityService"
         const val DISABLED = 0
@@ -956,16 +963,16 @@ internal class AccessibilityRestoreBackoff(
     }
 }
 
-internal fun isAccessibilityControlRequestValid(
-    ordered: Boolean,
-    protocolVersion: Int,
-    senderUid: Int,
-    appUid: Int,
-): Boolean =
-    ordered &&
-        protocolVersion == AccessibilityProtectionProtocol.VERSION &&
-        senderUid >= 0 &&
-        senderUid == appUid
+    internal fun isAccessibilityControlRequestValid(
+        ordered: Boolean,
+        protocolVersion: Int,
+        senderUid: Int?,
+        appUid: Int,
+    ): Boolean =
+        ordered &&
+            protocolVersion == AccessibilityProtectionProtocol.VERSION &&
+            // null 表示该系统版本不提供发送者 UID，此时信任边界由签名级权限承担。
+            (senderUid == null || (senderUid >= 0 && senderUid == appUid))
 
 internal fun shouldScheduleAccessibilityHealthCheck(
     ownerUnlocked: Boolean,

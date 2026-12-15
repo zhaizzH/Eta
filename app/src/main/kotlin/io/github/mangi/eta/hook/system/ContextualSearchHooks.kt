@@ -56,17 +56,14 @@ internal object ContextualSearchHooks {
         // 当前设备 2026-03-26 的重启日志已经证明，真正稳定生效的是 startOtherServices 末尾的补启动兜底。
         // 这里直接守住系统服务启动尾段，不再把 deviceHasConfigString 当成唯一生效点。
         val systemServerClass = HookSupport.findClassOrNull(classLoader, ModuleConfig.SYSTEM_SERVER_CLASS)
-        val timingsClass = HookSupport.findClassOrNull(classLoader, ModuleConfig.TIMINGS_TRACE_AND_SLOG_CLASS)
-        val startOtherServicesMethod = if (systemServerClass != null && timingsClass != null) {
-            HookSupport.findMethod(systemServerClass, "startOtherServices", timingsClass)
-        } else {
-            null
+        val startOtherServicesMethod = systemServerClass?.let { clazz ->
+            HookSupport.findStartOtherServices(classLoader, clazz)
         }
         if (startOtherServicesMethod == null) {
             hooks.missing(
                 id = "system.contextual-search-bootstrap",
                 description = "SystemServer.startOtherServices",
-                detail = "未找到 SystemServer.startOtherServices(TimingsTraceAndSlog)"
+                detail = "未找到 SystemServer.startOtherServices（含无参签名）"
             )
             return
         }

@@ -8,10 +8,28 @@ import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Executable
 import java.lang.reflect.Field
 import java.lang.reflect.Method
+import io.github.mangi.eta.core.ModuleConfig
 import io.github.mangi.eta.core.ModuleLogger
 import io.github.mangi.eta.core.safeLogType
 
 internal object HookSupport {
+
+    /**
+     * 查找 `SystemServer.startOtherServices`。
+     *
+     * Android 12 起该方法接收 `TimingsTraceAndSlog`；更早的版本（含 Android 10）为无参方法，
+     * 且系统框架里没有该类型，必须回退到无参签名，否则整条系统级钩子都会被判定为缺失。
+     */
+    fun findStartOtherServices(
+        classLoader: ClassLoader,
+        systemServerClass: Class<*>,
+    ): Method? {
+        val timingsClass = findClassOrNull(classLoader, ModuleConfig.TIMINGS_TRACE_AND_SLOG_CLASS)
+        if (timingsClass != null) {
+            findMethod(systemServerClass, "startOtherServices", timingsClass)?.let { return it }
+        }
+        return findMethod(systemServerClass, "startOtherServices")
+    }
 
     fun findClassOrNull(classLoader: ClassLoader, className: String): Class<*>? =
         try {
