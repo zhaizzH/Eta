@@ -267,6 +267,14 @@ internal fun AgentChatBody(
 
     SpeechPlaybackHost {
         SpeechAutoReadAloud(messages = messages, isStreaming = isStreaming)
+        val compatImePx = LocalCompatImeBottomPx.current
+        // Android 10 不派发 IME Insets，只能按实测键盘高度让出空间。只给底部栏加内边距会被
+        // 系统的 adjustResize 平移抵消（系统按焦点控件重算平移量），必须让整个聊天主体一起让位。
+        val compatImePadding = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R && compatImePx > 0) {
+            Modifier.padding(bottom = with(density) { compatImePx.toDp() })
+        } else {
+            Modifier
+        }
         AgentChatScaffold(
             visibleMessages = visibleMessages,
             hasMessages = visibleMessages.isNotEmpty() || hasEarlierMessages,
@@ -336,7 +344,7 @@ internal fun AgentChatBody(
             topInset = topInset,
             emptyContent = emptyContent,
             inputPlaceholderOverride = inputPlaceholderOverride,
-            modifier = modifier,
+            modifier = modifier.then(compatImePadding),
         )
     }
 }
@@ -1159,15 +1167,8 @@ internal fun AgentChatBottomBar(
                 when {
                     !imeAvoidanceEnabled -> Modifier
                     Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> Modifier.imePadding()
-                    else -> {
-                        // Android 10 已有约一半的键盘避让，但按钮仍压在键盘边缘点不中，
-                        // 这里补一段固定的安全距离。
-                        if (LocalCompatImeBottomPx.current > 0) {
-                            Modifier.padding(bottom = KeyboardLiftPadding)
-                        } else {
-                            Modifier
-                        }
-                    }
+                    // Android 10 由 AgentChatBody 整体让出键盘高度，底部栏无需再单独上移。
+                    else -> Modifier
                 },
             ),
     ) {
@@ -1237,9 +1238,6 @@ internal fun AgentChatBottomBar(
         }
     }
 }
-
-/** Android 10 上键盘弹出时为底部按钮额外留出的安全高度，避免触摸被键盘窗口吃掉。 */
-private val KeyboardLiftPadding = 56.dp
 
 private const val BOTTOM_FOLLOW_RESPONSE_SECONDS = 0.085f
 private const val BOTTOM_FOLLOW_MAX_FRAME_SECONDS = 0.05f
