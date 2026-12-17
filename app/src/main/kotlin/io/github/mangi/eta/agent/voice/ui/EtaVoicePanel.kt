@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.voice.ui
 
+import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
@@ -78,6 +79,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.ui.components.chat.AgentConversationMessages
+import io.github.mangi.eta.ui.layout.LocalCompatImeBottomPx
 import io.github.mangi.eta.ui.model.AgentChatMessageUi
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -166,6 +168,17 @@ internal fun EtaVoicePanel(
     )
     val imeInsets = WindowInsets.ime
     val navigationInsets = WindowInsets.navigationBars
+    val compatImeBottomPx = LocalCompatImeBottomPx.current
+    val navigationBottomPx = navigationInsets.getBottom(density)
+    val platformImeBottomPx = imeInsets.getBottom(density)
+    // Android 10 的 Compose WindowInsets.ime 恒为 0：用窗口可见区域实测的键盘高度补齐，
+    // 实测基线是导航栏遮挡高度，因此总遮挡要加回导航栏高度。
+    val imeBottomPx = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R && compatImeBottomPx > 0) {
+        maxOf(platformImeBottomPx, navigationBottomPx + compatImeBottomPx)
+    } else {
+        platformImeBottomPx
+    }
+    val contentBottomInsetPx = maxOf(imeBottomPx, navigationBottomPx)
 
     LaunchedEffect(Unit) {
         delay(50)
@@ -209,10 +222,7 @@ internal fun EtaVoicePanel(
                     drawRect(baseScrim.copy(alpha = scrimAlpha))
                 }
 
-                val bottomInsetPx = maxOf(
-                    imeInsets.getBottom(this),
-                    navigationInsets.getBottom(this),
-                ).toFloat()
+                val bottomInsetPx = contentBottomInsetPx.toFloat()
 
                 val voiceCushion = scrimProgress.value * voiceCushionAlpha * exitFade
                 if (voiceCushion > 0.005f) {
@@ -281,13 +291,13 @@ internal fun EtaVoicePanel(
                     translationY = (1f - entryProgress.value) * entryOffsetPx + exitProgress * exitOffsetPx
                 },
         ) {
-            val keyboardVisible by remember(density, imeInsets, navigationInsets) {
-                derivedStateOf { imeInsets.getBottom(density) > navigationInsets.getBottom(density) }
+            val keyboardVisible by remember(density, imeBottomPx, navigationBottomPx) {
+                derivedStateOf { imeBottomPx > navigationBottomPx }
             }
-            val navigationBottom = navigationInsets.getBottom(density)
+            val navigationBottom = navigationBottomPx
             val statusTop = WindowInsets.statusBars.getTop(density)
             val imeOverlap = if (state.messages.isEmpty()) 0
-                else (imeInsets.getBottom(density) - navigationBottom).coerceAtLeast(0)
+                else (imeBottomPx - navigationBottom).coerceAtLeast(0)
             val maxContentHeightPx = with(density) {
                 (maxHeight - 88.dp).toPx() - statusTop - navigationBottom
             }.coerceAtLeast(with(density) { 220.dp.toPx() })
@@ -314,6 +324,7 @@ internal fun EtaVoicePanel(
                 ),
                 maxContentHeightPx = maxContentHeightPx,
                 imeOverlapPx = imeOverlap,
+                compatBottomInsetPx = contentBottomInsetPx,
                 onInputEdited = onInputEdited,
                 onSuggestionClick = { suggestion ->
                     keyboard?.hide()
@@ -352,6 +363,7 @@ private fun BoxScope.AssistantPanel(
     baseContentHeightPx: Float,
     maxContentHeightPx: Float,
     imeOverlapPx: Int,
+    compatBottomInsetPx: Int,
     onInputEdited: () -> Unit,
     onSuggestionClick: (String) -> Unit,
     keyboardVisible: Boolean,
@@ -671,7 +683,16 @@ private fun BoxScope.AssistantPanel(
             }
             // 背景先覆盖导航区域，再让内容避开系统栏；否则底部 Insets 会露出下层窗口。
             // IME 与导航栏取并集，布局阶段消费一次，跟随系统键盘动画。
-            .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom))
+            .then(
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                    // Android 10 的平台 IME Insets 恒为 0，底部让位直接取实测遮挡高度，避免导航栏叠加两次。
+                    Modifier.padding(bottom = with(density) { compatBottomInsetPx.toDp() })
+                } else {
+                    Modifier.windowInsetsPadding(
+                        WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom),
+                    )
+                },
+            )
             .windowInsetsPadding(
                 WindowInsets.navigationBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal),
             ),

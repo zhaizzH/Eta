@@ -13,6 +13,7 @@ import android.app.role.RoleManager
 import android.content.ContentResolver
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Binder
 import android.os.Bundle
 import android.os.Build
 import android.os.Handler
@@ -70,6 +71,9 @@ internal object AssistantManager {
 
     @Volatile
     private var systemContext: Context? = null
+
+    @Volatile
+    private var etaUid: Int? = null
 
     private val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key != Prefs.Keys.POWER_KEY_ASSISTANT_TARGET &&
@@ -154,6 +158,7 @@ internal object AssistantManager {
 
             hookUserLifecycleSelfHeal(hooks, serviceClass, "onUserUnlocking", 1)
             hookUserLifecycleSelfHeal(hooks, serviceClass, "onUserSwitching", 2)
+            hookShowSessionFallback(hooks, serviceClass)
             hookXiaomiAssistantSettingGuard(hooks)
         }
     }
@@ -261,11 +266,6 @@ internal object AssistantManager {
                 ) { "$source: showSessionForActiveService 返回 false" }
             }
         }
-    }
-
-    fun isAssistantConfigured(context: Context, target: PowerAssistantTarget): Boolean {
-        val binding = assistantBindingFor(target) ?: return false
-        return hasAssistantSettings(context, resolveCurrentUserId(), binding)
     }
 
     fun rebuildVoiceInteractionImplementation(
@@ -1066,6 +1066,93 @@ internal object AssistantManager {
             result
         }
     }
+
+    /**
+     * Eta 进程被清掉或会话建立失败时，`showSessionForActiveService` 返回 false，系统随后把手势
+     * 放行给厂商自带助手。system_server 侧在这里兜底：目标为 Eta 且调用方不是 Eta 自己时，直接
+     * 拉起 Eta 入口并把返回值改判为 true，阻止上层继续走厂商回落。
+     */
+    private fun hookShowSessionFallback(hooks: HookRegistrar, serviceClass: Class<*>?) {
+        val logger = hooks.logger
+        if (serviceClass == null) {
+            hooks.skipped(
+                id = "system.assistant-show-session",
+                description = "VoiceInteractionManagerService.showSessionForActiveService",
+                detail = "未找到 VoiceInteractionManagerService，跳过会话失败兜底",
+            )
+            return
+        }
+        val target = findShowSessionForActiveService(serviceClass)
+        if (target == null) {
+            hooks.missing(
+                id = "system.assistant-show-session",
+                description = "VoiceInteractionManagerService.showSessionForActiveService",
+                detail = "VoiceInteractionManagerService 及其内部类都没有 " +
+                    "showSessionForActiveService(Bundle, int, …)",
+            )
+            return
+        }
+
+        hooks.intercept(
+            id = "system.assistant-show-session",
+            executable = target.method,
+            description = "${target.hostClass.simpleName}.showSessionForActiveService/" +
+                target.parameterCount,
+        ) { chain ->
+            val result = chain.proceed()
+            if (result == true) return@intercept result
+            if (Prefs.powerAssistantTarget() != PowerAssistantTarget.ETA) return@intercept result
+            val service = chain.getThisObject()
+            if (isEtaCaller(service)) {
+                // Eta 入口自己会请求会话；对它的失败再拉起一次入口只会变成反复重启。
+                return@intercept result
+            }
+            val context = resolveShowSessionContext(service)
+            if (context == null) {
+                logger.warnThrottled("assistant_session_fallback_context") {
+                    "AssistantManager: 会话失败兜底缺少 Context，保持原返回值"
+                }
+                return@intercept result
+            }
+            if (EtaAssistLaunch.launch(
+                    context = context,
+                    target = PowerAssistantTarget.ETA,
+                    logger = logger,
+                    source = "voiceinteraction",
+                )
+            ) {
+                true
+            } else {
+                result
+            }
+        }
+    }
+
+    private fun isEtaCaller(serviceInstance: Any): Boolean {
+        val callingUid = runCatching { Binder.getCallingUid() }.getOrNull() ?: return false
+        etaUid?.let { return it == callingUid }
+        val context = resolveShowSessionContext(serviceInstance) ?: return false
+        val resolved = runCatching {
+            context.packageManager.getPackageUid(ModuleConfig.ETA_PACKAGE, 0)
+        }.getOrNull() ?: return false
+        etaUid = resolved
+        return resolved == callingUid
+    }
+
+    /**
+     * `showSessionForActiveService` 声明在 VoiceInteractionManagerService 的 Stub 上，Context 可能
+     * 在 Stub 自己、外层 Service 或实现类里，按版本顺序逐个尝试，最后回落到进程级系统上下文。
+     */
+    private fun resolveShowSessionContext(serviceInstance: Any): Context? =
+        HookSupport.getFieldValue(serviceInstance, "mContext") as? Context
+            ?: (HookSupport.getFieldValue(serviceInstance, "this$0")?.let {
+                HookSupport.getFieldValue(it, "mContext") as? Context
+            })
+            ?: (HookSupport.getFieldValue(serviceInstance, "mImpl")?.let {
+                HookSupport.getFieldValue(it, "mContext") as? Context
+            })
+            ?: systemContext
+            ?: HookSupport.systemContextOrNull()
 
     private fun hookXiaomiAssistantSettingGuard(hooks: HookRegistrar) {
         val logger = hooks.logger

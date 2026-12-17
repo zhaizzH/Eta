@@ -192,18 +192,20 @@ internal object PowerHooks {
                 action = Intent.ACTION_VOICE_COMMAND,
             )
             PowerAssistantTarget.ETA -> {
-                if (!AssistantManager.isAssistantConfigured(context, target)) {
-                    false
-                } else {
-                    startAssistantActivity(
-                        context = context,
-                        binding = binding,
-                        logger = logger,
-                        phoneWindowManager = phoneWindowManager,
-                        source = source,
-                        now = now,
-                        action = Intent.ACTION_ASSIST,
-                    )
+                // 会话不可用时（进程被系统回收或厂商助手的回落逻辑）仍要用 ACTION_ASSIST 显式拉起 Eta，
+                // 否则这次长按会放行给原逻辑，最终启动厂商自带助手。
+                startAssistantActivity(
+                    context = context,
+                    binding = binding,
+                    logger = logger,
+                    phoneWindowManager = phoneWindowManager,
+                    source = source,
+                    now = now,
+                    action = Intent.ACTION_ASSIST,
+                ).also { started ->
+                    if (started) {
+                        logger.info("$source: 默认会话不可用，已直接用 ACTION_ASSIST 冷启动 Eta")
+                    }
                 }
             }
         }

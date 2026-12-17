@@ -43,6 +43,12 @@ class ModuleMain : XposedModule() {
             null
         }
         Prefs.attachRemote(remotePreferences)
+        // 助理接管的所有 Hook 都靠这份配置判断目标；读不到时行为是“放行原逻辑”，必须能在 logcat 里分辨。
+        android.util.Log.i(
+            "EtaHook",
+            "remotePreferences=${if (remotePreferences == null) "UNAVAILABLE" else "ATTACHED"} " +
+                "process=${param.processName}",
+        )
         logger.debug {
             "模块已加载 process=${param.processName}, framework=$frameworkName($frameworkVersionCode), api=$apiVersion"
         }

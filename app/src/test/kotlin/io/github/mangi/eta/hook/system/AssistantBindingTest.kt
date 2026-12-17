@@ -111,7 +111,7 @@ class AssistantBindingTest {
     }
 
     @Test
-    fun `assistant setting guard rewrites only xiaoai overwrites while auto config is enabled`() {
+    fun `assistant setting guard rewrites vendor assistant overwrites while auto config is enabled`() {
         assertEquals(
             "io.github.mangi.eta/.agent.voice.EtaVoiceInteractionService",
             rewriteManagedAssistantSettingIfOverwritten(
@@ -119,6 +119,23 @@ class AssistantBindingTest {
                 target = PowerAssistantTarget.ETA,
                 key = ModuleConfig.SECURE_VOICE_INTERACTION_SERVICE,
                 value = "com.miui.voiceassist/com.xiaomi.voiceassistant.AssistInteractionService",
+            ),
+        )
+        assertEquals(
+            "io.github.mangi.eta/.agent.voice.EtaVoiceInteractionService",
+            rewriteManagedAssistantSettingIfOverwritten(
+                autoConfigEnabled = true,
+                target = PowerAssistantTarget.ETA,
+                key = ModuleConfig.SECURE_ASSISTANT,
+                value = "com.heytap.speechassist/com.heytap.speechassist.service.SpeechAssistService",
+            ),
+        )
+        assertNull(
+            rewriteManagedAssistantSettingIfOverwritten(
+                autoConfigEnabled = true,
+                target = PowerAssistantTarget.ETA,
+                key = ModuleConfig.SECURE_ASSISTANT,
+                value = "com.example.assistant/com.example.AssistService",
             ),
         )
         assertNull(

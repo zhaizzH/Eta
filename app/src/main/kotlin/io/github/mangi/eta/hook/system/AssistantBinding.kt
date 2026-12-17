@@ -46,8 +46,8 @@ internal fun extractPackageFromComponent(component: String?): String? =
     normalizeComponentName(component)?.substringBefore('/')
 
 /**
- * 启用自动接管默认助理且目标为非系统默认时，拦截 HyperOS/超级小爱把
- * `assistant` / `voice_interaction_service` 改回小爱的写入，直接改写为当前托管目标组件。
+ * 启用自动接管默认助理且目标为非系统默认时，拦截厂商助手（HyperOS 小爱、ColorOS 小布）把
+ * `assistant` / `voice_interaction_service` 改回自己的写入，直接改写为当前托管目标组件。
  */
 internal fun rewriteManagedAssistantSettingIfOverwritten(
     autoConfigEnabled: Boolean,
@@ -63,7 +63,7 @@ internal fun rewriteManagedAssistantSettingIfOverwritten(
     }
     val binding = assistantBindingFor(target) ?: return null
     if (isSameComponentName(binding.componentName, value)) return null
-    if (extractPackageFromComponent(value) != ModuleConfig.XIAOAI_PACKAGE) return null
+    if (extractPackageFromComponent(value) !in ModuleConfig.GUARDED_ASSISTANT_PACKAGES) return null
     return binding.shortComponentName
 }
 

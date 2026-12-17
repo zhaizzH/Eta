@@ -7,9 +7,12 @@ import io.github.mangi.eta.core.ModuleConfig
 import io.github.mangi.eta.core.ModuleLogger
 
 import android.content.Context
+import android.os.Bundle
 import io.github.mangi.eta.config.Prefs
+import io.github.mangi.eta.config.PowerAssistantTarget
 import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Method
+import java.lang.reflect.Modifier
 
 internal object SystemUiHooks {
     private const val OCR_LONG_PRESS_HAPTIC_EFFECT_ID = 1
@@ -32,52 +35,183 @@ internal object SystemUiHooks {
         val logger = hooks.logger
         return hooks.install {
             systemUiClassLoader = classLoader
-            val businessClass = HookSupport.findClassOrNull(classLoader, ModuleConfig.OCR_BUSINESS_CLASS)
-            val onLongPressedMethod = businessClass?.let {
-                HookSupport.findMethod(it, "onLongPressed")
-            }
-            if (onLongPressedMethod == null) {
-                hooks.missing(
-                    id = "systemui.ocr-long-press",
-                    description = "OplusOcrScreenBusiness.onLongPressed",
-                    detail = "未找到 OplusOcrScreenBusiness.onLongPressed()"
-                )
-                return@install
-            }
+            hookOcrLongPress(hooks, classLoader, logger)
+            hookAssistManager(hooks, classLoader)
+            hookCommandQueue(hooks, classLoader)
+        }
+    }
 
-            hooks.intercept(
+    /**
+     * 手势唤醒的助理分派在 SystemUI 的 AssistManager。
+     *
+     * 目标为 Eta 时不再交给系统决定：系统在拿不到助理会话时会回落到厂商自带助手，
+     * 这里直接启动 Eta 的 ACTION_ASSIST 入口，会话可用时由该入口自行建立会话，
+     * 进程被回收时也能冷启动浮窗。
+     */
+    private fun hookAssistManager(
+        hooks: HookRegistrar,
+        classLoader: ClassLoader,
+    ) {
+        val assistManagerClass = HookSupport.findClassOrNull(classLoader, ModuleConfig.ASSIST_MANAGER_CLASS)
+        if (assistManagerClass == null) {
+            hooks.missing(
+                id = "systemui.assist-dispatch",
+                description = "AssistManager.startAssist",
+                detail = "未找到类 ${ModuleConfig.ASSIST_MANAGER_CLASS}（厂商 SystemUI 可能换名或混淆）",
+            )
+            return
+        }
+        val startAssistMethod = HookSupport.findMethod(assistManagerClass, "startAssist", Bundle::class.java)
+        if (startAssistMethod == null) {
+            hooks.missing(
+                id = "systemui.assist-dispatch",
+                description = "AssistManager.startAssist",
+                detail = "未找到 startAssist(Bundle)；" +
+                    HookSupport.describeMethods(assistManagerClass, "assist"),
+            )
+            return
+        }
+
+        hookAssistDispatch(
+            hooks = hooks,
+            method = startAssistMethod,
+            id = "systemui.assist-dispatch",
+            description = "AssistManager.startAssist",
+        )
+    }
+
+    /**
+     * AOSP 的 `StatusBarManagerService.startAssist` → `IStatusBar.startAssist` 落在
+     * `CommandQueue.startAssist(Bundle)`，它再转给 AssistManager。
+     *
+     * 厂商 SystemUI 可能只保留其中一层，两层分别接；命中任一层都会吞掉原派发。
+     */
+    private fun hookCommandQueue(
+        hooks: HookRegistrar,
+        classLoader: ClassLoader,
+    ) {
+        val commandQueueClass = HookSupport.findClassOrNull(classLoader, ModuleConfig.COMMAND_QUEUE_CLASS)
+        if (commandQueueClass == null) {
+            hooks.missing(
+                id = "systemui.command-queue-assist",
+                description = "CommandQueue.startAssist",
+                detail = "未找到类 ${ModuleConfig.COMMAND_QUEUE_CLASS}",
+            )
+            return
+        }
+        val startAssistMethod = HookSupport.findMethod(commandQueueClass, "startAssist", Bundle::class.java)
+        if (startAssistMethod == null) {
+            hooks.missing(
+                id = "systemui.command-queue-assist",
+                description = "CommandQueue.startAssist",
+                detail = "未找到 startAssist(Bundle)；" +
+                    HookSupport.describeMethods(commandQueueClass, "assist"),
+            )
+            return
+        }
+
+        hookAssistDispatch(
+            hooks = hooks,
+            method = startAssistMethod,
+            id = "systemui.command-queue-assist",
+            description = "CommandQueue.startAssist",
+        )
+    }
+
+    /**
+     * 两条链路共用同一套接管逻辑：目标为 Eta 时启动入口并吞掉原派发，其余情况一律走原逻辑。
+     * 入口启动失败时同样交还原派发，异常由 HookRegistrar 的 PROTECTIVE 语义回退原方法。
+     */
+    private fun hookAssistDispatch(
+        hooks: HookRegistrar,
+        method: Method,
+        id: String,
+        description: String,
+    ) {
+        // 接口/抽象声明上没有函数体，挂上去不会触发，按缺失记录而不是伪造 INSTALLED。
+        if (Modifier.isAbstract(method.modifiers)) {
+            hooks.missing(
+                id = id,
+                description = description,
+                detail = "$description 是抽象方法，真实实现不在该声明上",
+            )
+            return
+        }
+        val logger = hooks.logger
+        hooks.intercept(
+            id = id,
+            executable = method,
+            description = description,
+        ) { chain ->
+            val target = Prefs.powerAssistantTarget()
+            if (target != PowerAssistantTarget.ETA) {
+                return@intercept chain.proceed()
+            }
+            val context = resolveContext(chain.getThisObject())
+            if (context == null) {
+                logger.warnThrottled("systemui_assist_context") {
+                    "SystemUI: $description 缺少 Context，回退原派发"
+                }
+                return@intercept chain.proceed()
+            }
+            if (EtaAssistLaunch.launch(context, target, logger, "SystemUI $description")) {
+                null
+            } else {
+                chain.proceed()
+            }
+        }
+    }
+
+    private fun hookOcrLongPress(
+        hooks: HookRegistrar,
+        classLoader: ClassLoader,
+        logger: ModuleLogger,
+    ) {
+        val businessClass = HookSupport.findClassOrNull(classLoader, ModuleConfig.OCR_BUSINESS_CLASS)
+        val onLongPressedMethod = businessClass?.let {
+            HookSupport.findMethod(it, "onLongPressed")
+        }
+        if (onLongPressedMethod == null) {
+            hooks.missing(
                 id = "systemui.ocr-long-press",
-                executable = onLongPressedMethod,
-                description = "OplusOcrScreenBusiness.onLongPressed"
-            ) { chain ->
-                // 开关关闭则走原 OCR 逻辑。
-                if (!Prefs.isEnabled(Prefs.Keys.GESTURE_BAR_CIRCLE_TO_SEARCH)) {
-                    return@intercept chain.proceed()
-                }
-                val context = resolveContext(chain.getThisObject())
-                if (context == null) {
-                    logger.warnThrottled("systemui_context") {
-                        "SystemUI 无法取得 Context，回退原 OCR 逻辑"
-                    }
-                    return@intercept chain.proceed()
-                }
+                description = "OplusOcrScreenBusiness.onLongPressed",
+                detail = "未找到 OplusOcrScreenBusiness.onLongPressed()"
+            )
+            return
+        }
 
-                if (!CircleToSearchInvoker.isAvailable(
-                        context,
-                        logger,
-                        "SystemUI",
-                        "回退原 OCR 逻辑"
-                    )
-                ) {
-                    return@intercept chain.proceed()
+        hooks.intercept(
+            id = "systemui.ocr-long-press",
+            executable = onLongPressedMethod,
+            description = "OplusOcrScreenBusiness.onLongPressed"
+        ) { chain ->
+            // 开关关闭则走原 OCR 逻辑。
+            if (!Prefs.isEnabled(Prefs.Keys.GESTURE_BAR_CIRCLE_TO_SEARCH)) {
+                return@intercept chain.proceed()
+            }
+            val context = resolveContext(chain.getThisObject())
+            if (context == null) {
+                logger.warnThrottled("systemui_context") {
+                    "SystemUI 无法取得 Context，回退原 OCR 逻辑"
                 }
+                return@intercept chain.proceed()
+            }
 
-                if (CircleToSearchInvoker.trigger(logger, "SystemUI")) {
-                    performOriginalLongPressHaptic(context, logger)
-                    null
-                } else {
-                    chain.proceed()
-                }
+            if (!CircleToSearchInvoker.isAvailable(
+                    context,
+                    logger,
+                    "SystemUI",
+                    "回退原 OCR 逻辑"
+                )
+            ) {
+                return@intercept chain.proceed()
+            }
+
+            if (CircleToSearchInvoker.trigger(logger, "SystemUI")) {
+                performOriginalLongPressHaptic(context, logger)
+                null
+            } else {
+                chain.proceed()
             }
         }
     }
@@ -87,6 +221,8 @@ internal object SystemUiHooks {
             ?: HookSupport.getFieldValue(target, "context") as? Context
             ?: HookSupport.getFieldValue(target, "mContext") as? Context
             ?: HookSupport.getFieldValue(target, "mOcrContext") as? Context
+            // SystemUI 组件的 Context 字段名随厂商改动，兜底用进程级系统上下文，避免因此放弃接管。
+            ?: HookSupport.systemContextOrNull()
 
     private fun performOriginalLongPressHaptic(context: Context, logger: ModuleLogger) {
         val vibrationHelper = resolveVibrationHelper(context) ?: run {

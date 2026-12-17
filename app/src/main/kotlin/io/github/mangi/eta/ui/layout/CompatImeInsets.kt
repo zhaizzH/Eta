@@ -18,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.platform.LocalView
+import io.github.mangi.eta.core.AndroidAgentLogger
 
 /**
  * Android 10（API 29）下键盘的实际高度。
@@ -37,10 +38,11 @@ fun CompatImeInsetsProvider(content: @Composable () -> Unit) {
     var imeBottomPx by remember { mutableIntStateOf(0) }
     val activity = remember(view) { view.context.findActivity() }
     LaunchedEffect(imeBottomPx, activity) {
+        if (activity == null) return@LaunchedEffect
         // 键盘展开后先让内容按新内边距完成一帧布局，再让系统重新计算键盘平移量；
         // 否则系统仍按键盘弹出前的位置平移窗口，会把已经让出空间的输入栏整体顶高一段。
         withFrameNanos { }
-        activity?.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        activity.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
     }
     DisposableEffect(view) {
         val rect = Rect()
@@ -53,7 +55,13 @@ fun CompatImeInsetsProvider(content: @Composable () -> Unit) {
             val occluded = (rootHeight - rect.bottom).coerceAtLeast(0)
             if (occluded < baselineOccludedPx) baselineOccludedPx = occluded
             val next = (occluded - baselineOccludedPx).coerceAtLeast(0)
-            if (next != imeBottomPx) imeBottomPx = next
+            if (next != imeBottomPx) {
+                imeBottomPx = next
+                AndroidAgentLogger.debug {
+                    "compat ime: occluded=$occluded baseline=$baselineOccludedPx " +
+                        "root=$rootHeight ime=$next"
+                }
+            }
         }
         view.viewTreeObserver.addOnGlobalLayoutListener(listener)
         view.post {

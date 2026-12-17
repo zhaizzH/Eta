@@ -102,6 +102,19 @@ class HookInstallReportTest {
         assertTrue(declaredMethods.single().isAccessible)
     }
 
+    @Test
+    fun describeMethods_rendersSignaturesAndBoundsTheList() {
+        val inherited = HookSupport.describeMethods(MethodBase::class.java, "inherited")
+        assertEquals("inherited(String):String", inherited)
+
+        val bounded = HookSupport.describeMethods(MethodFixture::class.java, "overloaded", limit = 1)
+        assertTrue(bounded.endsWith("…共 2 个"))
+
+        val absent = HookSupport.describeMethods(MethodFixture::class.java, "missingTarget")
+        assertTrue(absent.contains(MethodFixture::class.java.name))
+        assertTrue(absent.contains("没有名字含"))
+    }
+
     private fun report(
         group: String,
         vararg statuses: HookInstallStatus
@@ -124,5 +137,11 @@ class HookInstallReportTest {
     private class MethodFixture : MethodBase() {
         @Suppress("unused")
         private fun hidden(value: Int): Int = value
+
+        @Suppress("unused")
+        fun overloaded(value: Int): Int = value
+
+        @Suppress("unused")
+        fun overloaded(value: Long): Long = value
     }
 }

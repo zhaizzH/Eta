@@ -8,6 +8,8 @@ internal object ModuleConfig {
     const val ETA_PACKAGE = "io.github.mangi.eta"
     const val COLOROS_MEMORY_PACKAGE = "com.oplus.aimemory"
     const val XIAOAI_PACKAGE = "com.miui.voiceassist"
+    const val BREENO_PACKAGE = "com.heytap.speechassist"
+    val GUARDED_ASSISTANT_PACKAGES = setOf(XIAOAI_PACKAGE, BREENO_PACKAGE)
     const val XIAOMI_LAUNCHER_PACKAGE = "com.miui.home"
     const val XIAOMI_GLOBAL_LAUNCHER_PACKAGE = "com.mi.android.globallauncher"
     val XIAOMI_LAUNCHER_PACKAGES = setOf(XIAOMI_LAUNCHER_PACKAGE, XIAOMI_GLOBAL_LAUNCHER_PACKAGE)
@@ -15,6 +17,11 @@ internal object ModuleConfig {
         "$GOOGLE_PACKAGE/com.google.android.voiceinteraction.GsaVoiceInteractionService"
     const val ETA_VOICE_INTERACTION_COMPONENT =
         "$ETA_PACKAGE/io.github.mangi.eta.agent.voice.EtaVoiceInteractionService"
+    const val ETA_ASSIST_ACTIVITY_CLASS = "$ETA_PACKAGE.agent.voice.EtaVoiceAssistActivity"
+    const val ETA_ASSIST_ACTIVITY_COMPONENT =
+        "$ETA_PACKAGE/$ETA_ASSIST_ACTIVITY_CLASS"
+    const val ASSIST_MANAGER_CLASS = "com.android.systemui.assist.AssistManager"
+    const val COMMAND_QUEUE_CLASS = "com.android.systemui.statusbar.CommandQueue"
     const val ASSISTANT_ROLE = "android.app.role.ASSISTANT"
     const val SECURE_ASSISTANT = "assistant"
     const val SECURE_VOICE_INTERACTION_SERVICE = "voice_interaction_service"

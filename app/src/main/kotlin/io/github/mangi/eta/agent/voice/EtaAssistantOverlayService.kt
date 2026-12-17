@@ -56,9 +56,11 @@ import io.github.mangi.eta.agent.runtime.archive.AgentExternalArchivePayload
 import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeClient
 import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeWire
 import io.github.mangi.eta.core.AndroidAgentLogger
+import io.github.mangi.eta.core.safeLogType
 import io.github.mangi.eta.data.model.AppearanceSettings
 import io.github.mangi.eta.data.repository.AppearanceSettingsRepository
 import io.github.mangi.eta.ui.MainActivity
+import io.github.mangi.eta.ui.layout.CompatImeInsetsProvider
 import io.github.mangi.eta.ui.conversationHandoffStartMode
 import io.github.mangi.eta.ui.app.AgentAppTheme
 import io.github.mangi.eta.ui.state.AgentRunEventCoalescer
@@ -163,6 +165,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
 
     override fun onCreate() {
         super.onCreate()
+        AndroidAgentLogger.info("Eta assistant overlay service created")
         activeService = this
         savedStateRegistryController.performRestore(null)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
@@ -211,12 +214,15 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        AndroidAgentLogger.info(
+            "Eta assistant overlay service destroyed, window=${windowView != null || detachingWindowView != null}",
+        )
         entryGeneration++
         entryShownUptimeMs = 0L
         EtaAssistantScreenContexts.release(entryScreenContext?.id)
         entryScreenContext = null
         cancelCurrentRun()
-        removeWindow()
+        removeWindow("service_destroy")
         scope.cancel()
         cancellationExecutor.shutdown()
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
@@ -241,8 +247,10 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
             } else if (entryScreenContext?.id != screenContextId) {
                 EtaAssistantScreenContexts.release(screenContextId)
             }
+            AndroidAgentLogger.info("Eta assistant entry coalesced into visible window")
             return
         }
+        AndroidAgentLogger.info("Eta assistant entry showing window")
         dismissalJob?.cancel()
         dismissalJob = null
         cancelCurrentRun()
@@ -250,7 +258,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
             EtaAssistantScreenContexts.release(entryScreenContext?.id)
             entryScreenContext = EtaAssistantScreenContexts.find(screenContextId)
         }
-        removeWindow()
+        removeWindow("replace_entry")
         val generation = ++entryGeneration
         presentedEntryGeneration = -1L
         entryInputPending = true
@@ -270,6 +278,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         presentedEntryGeneration = generation
         showWindow()
         if (windowView == null) {
+            AndroidAgentLogger.warn("Eta assistant entry window unavailable, stopping service")
             entryShownUptimeMs = 0L
             stopSelf()
             return
@@ -318,7 +327,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
             try {
                 startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                dismissAndStop()
+                dismissAndStop("audio_permission")
             } catch (_: RuntimeException) {
                 speechState = EtaSpeechState(errorRes = R.string.voice_audio_permission)
             }
@@ -354,19 +363,81 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         if (windowView != null) return
         val generation = entryGeneration
         val wm = getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
-        val view = createComposeView {
-            val appearance by AppearanceSettingsRepository.settingsFlow()
-                .collectAsStateWithLifecycle(initialValue = AppearanceSettings())
-            AgentAppTheme(
-                appearance = appearance,
-                applyDensityScale = false,
-            ) {
-                // ColorOS 在 Overlay 窗口切换期间可能短暂使用软件画布；RuntimeShader
-                // 无法在该画布绘制，因此浮窗统一使用 Miuix 的圆角回退路径。
-                CompositionLocalProvider(LocalSquircleEnabled provides false,
-                    LocalSpeechPlayback provides playback,
-                    LocalSpeechPlaybackEnabled provides (speechSettings?.let { it.tts != TtsProvider.NONE } == true)) {
-                    SpeechPlaybackErrors(playback)
+        val view = runCatching { createEntryView(generation) }.getOrElse { throwable ->
+            AndroidAgentLogger.warn(
+                "Eta assistant overlay view creation failed: type=${throwable.javaClass.simpleName}",
+            )
+            return
+        }
+        // 窗口由 Service 通过 WindowManager 挂载，Activity.setShowWhenLocked 无法作用于该窗口。
+        @Suppress("DEPRECATION")
+        val showWhenLocked = WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+        // Android 10 上只有同时声明 ADJUST_RESIZE 且不带 FLAG_LAYOUT_NO_LIMITS 的浮窗才会随键盘
+        // 得到 IME 可见区域，CompatImeInsetsProvider 靠它测量键盘高度；API 30+ 由系统 Insets 驱动。
+        val layoutFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+        } else {
+            0
+        }
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                showWhenLocked or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                layoutFlags or
+                WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.START
+            dimAmount = 0f
+            // API 30 起才有 setFitInsetsTypes
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) setFitInsetsTypes(0)
+            layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            softInputMode = softInputAdjustMode() or
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+            title = "EtaAssistantOverlay"
+        }
+        runCatching { wm.addView(view, params) }.onFailure { throwable ->
+            AndroidAgentLogger.warnThrottled("eta_assistant_overlay_add_failed") {
+                "Eta assistant overlay addView failed, entry stays hidden: " +
+                    "type=${throwable.javaClass.simpleName}"
+            }
+            // 组合期的异常在窗口已交给 WindowManager 之后才抛出，这里补一次移除，避免留下无法再引用的窗口。
+            runCatching { wm.removeViewImmediate(view) }
+            return
+        }
+        windowManager = wm
+        windowView = view
+        windowParams = params
+        registerSystemBackCallback(view)
+        view.requestFocus()
+        AndroidAgentLogger.info("Eta assistant overlay window added")
+    }
+
+    private fun createEntryView(generation: Long): ComposeView =
+        createComposeView { EntryContent(generation) }
+
+    @Composable
+    private fun EntryContent(generation: Long) {
+        val appearance by AppearanceSettingsRepository.settingsFlow()
+            .collectAsStateWithLifecycle(initialValue = AppearanceSettings())
+        AgentAppTheme(
+            appearance = appearance,
+            applyDensityScale = false,
+        ) {
+            // ColorOS 在 Overlay 窗口切换期间可能短暂使用软件画布；RuntimeShader
+            // 无法在该画布绘制，因此浮窗统一使用 Miuix 的圆角回退路径。
+            CompositionLocalProvider(LocalSquircleEnabled provides false,
+                LocalSpeechPlayback provides playback,
+                LocalSpeechPlaybackEnabled provides (speechSettings?.let { it.tts != TtsProvider.NONE } == true)) {
+                SpeechPlaybackErrors(playback)
+                // 浮窗挂在 Service 的 WindowManager 窗口上，Android 10 不分发 IME Insets，
+                // 与聊天页一样需要用窗口可见区域实测键盘高度。
+                CompatImeInsetsProvider {
                     EtaVoicePanel(
                         state = uiState,
                         speech = speechState,
@@ -396,7 +467,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
                         onFinishSpeech = { speechInput.finish() },
                         onOpenSpeechSettings = {
                             openSpeechSettings(this)
-                            dismissAndStop()
+                            dismissAndStop("speech_settings")
                         },
                         onKeyboard = ::switchToKeyboard,
                         input = inputText,
@@ -409,7 +480,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
                         onSuggestionClick = ::submitPrompt,
                         onSubmit = ::submitInput,
                         onStop = ::stopCurrentRun,
-                        onClose = ::dismissAndStop,
+                        onClose = { dismissAndStop("user_close") },
                         canOpenConversation = activeRunId == null &&
                             uiState.messages.any { message ->
                                 message is AgentMessageUi && message.content.isNotBlank()
@@ -421,42 +492,6 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
                 }
             }
         }
-        // 窗口由 Service 通过 WindowManager 挂载，Activity.setShowWhenLocked 无法作用于该窗口。
-        @Suppress("DEPRECATION")
-        val showWhenLocked = WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                showWhenLocked or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS,
-            PixelFormat.TRANSLUCENT,
-        ).apply {
-            gravity = Gravity.BOTTOM or Gravity.START
-            dimAmount = 0f
-            // API 30 起才有 setFitInsetsTypes
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) setFitInsetsTypes(0)
-            layoutInDisplayCutoutMode =
-                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING or
-                WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
-            title = "EtaAssistantOverlay"
-        }
-        runCatching { wm.addView(view, params) }.onFailure { throwable ->
-            AndroidAgentLogger.warnThrottled("eta_assistant_overlay_add_failed") {
-                "Eta assistant overlay addView failed: type=${throwable.javaClass.simpleName}"
-            }
-            return
-        }
-        windowManager = wm
-        windowView = view
-        windowParams = params
-        registerSystemBackCallback(view)
-        view.requestFocus()
     }
 
     private fun createComposeView(content: @Composable () -> Unit): ComposeView =
@@ -478,7 +513,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
             AndroidAgentLogger.warn("Eta assistant overlay back dispatcher unavailable")
             return
         }
-        val callback = OnBackInvokedCallback(::dismissAndStop)
+        val callback = OnBackInvokedCallback { dismissAndStop("back") }
         dispatcher.registerOnBackInvokedCallback(
             OnBackInvokedDispatcher.PRIORITY_OVERLAY,
             callback,
@@ -597,7 +632,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
             if (shouldStopAfterResult) {
                 withContext(Dispatchers.Main.immediate) {
                     if (activeRunId == null) {
-                        removeWindow()
+                        removeWindow("foreground_operation_done")
                         stopSelf()
                     }
                 }
@@ -713,7 +748,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
             updateSoftInput(visible = true)
             inputFocusRequestKey++
         } else {
-            dismissAndStop()
+            dismissAndStop("stop_without_run")
         }
     }
 
@@ -739,7 +774,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         val wm = windowManager ?: return
         val view = windowView ?: return
         val params = windowParams ?: return
-        params.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING or
+        params.softInputMode = softInputAdjustMode() or
             if (visible) {
                 WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
             } else {
@@ -748,13 +783,24 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         runCatching { wm.updateViewLayout(view, params) }
     }
 
+    /** Android 10 需用 adjustResize 让系统上报 IME 可见区域；高版本由 Insets 决定位置。 */
+    private fun softInputAdjustMode(): Int =
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+        } else {
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+        }
+
     private fun hideForForegroundOperation(onComplete: ((Boolean) -> Unit)? = null) {
         hiddenForForegroundOperation = true
         EtaVoiceInteractionSession.requestHideForForegroundOperation(this)
-        removeWindow(onComplete)
+        removeWindow("foreground_operation", onComplete)
     }
 
-    private fun removeWindow(onComplete: ((Boolean) -> Unit)? = null) {
+    private fun removeWindow(reason: String, onComplete: ((Boolean) -> Unit)? = null) {
+        if (windowView != null || detachingWindowView != null) {
+            AndroidAgentLogger.info("Eta assistant overlay window removing: reason=$reason")
+        }
         entryShownUptimeMs = 0L
         entryInputPending = false
         playback.stop()
@@ -825,8 +871,9 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         callbacks.forEach { callback -> callback(success) }
     }
 
-    private fun dismissAndStop() {
+    private fun dismissAndStop(reason: String) {
         if (dismissalJob?.isActive == true) return
+        AndroidAgentLogger.info("Eta assistant overlay dismissed: reason=$reason")
         entryGeneration++
         EtaAssistantScreenContexts.release(entryScreenContext?.id)
         entryScreenContext = null
@@ -834,7 +881,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         handoffExitRequested = true
         dismissalJob = scope.launch(Dispatchers.Main.immediate) {
             delay(HANDOFF_EXIT_DURATION_MS)
-            removeWindow()
+            removeWindow("dismiss_$reason")
             stopSelf()
         }
     }
@@ -894,7 +941,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         scope.launch(Dispatchers.Main.immediate) {
             delay(HANDOFF_EXIT_DURATION_MS)
             handoffInProgress = false
-            removeWindow()
+            removeWindow("handoff_ready")
             stopSelf()
         }
     }
@@ -913,6 +960,8 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         private const val SYNTHETIC_RUNTIME_FAILED = "eta_status:runtime_failed"
         private const val FOREGROUND_DISMISS_TIMEOUT_MS = 2_000L
         internal const val FRESH_ENTRY_COALESCE_WINDOW_MS = 5_000L
+        // 与合并窗对齐：这段时间内的关闭请求都视为系统收拾自己的界面，而不是用户要关浮窗。
+        internal const val ENTRY_WAKE_GRACE_MS = 5_000L
         private val mainHandler = Handler(Looper.getMainLooper())
 
         @Volatile
@@ -920,6 +969,39 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
 
         fun hasFreshVisibleEntry(nowUptimeMs: Long = SystemClock.uptimeMillis()): Boolean =
             activeService?.isFreshVisibleEntry(nowUptimeMs) == true
+
+        fun hasVisibleEntry(): Boolean = activeService?.let {
+            it.windowView != null || it.detachingWindowView != null
+        } == true
+
+        /**
+         * 系统会话收到 close-system-dialogs 时是否真的要关掉浮窗。
+         *
+         * 系统在手势结束等场景会紧接会话显示就发这个回调（SystemUI 隐藏会话走同一条路径），
+         * 与用户意图无关；唤醒宽限期内一律忽略，之后再当成用户已经离开助理处理。
+         */
+        fun closeSystemDialogsDismissesEntry(
+            nowUptimeMs: Long = SystemClock.uptimeMillis(),
+        ): Boolean {
+            val service = activeService ?: return false
+            return shouldDismissOnCloseSystemDialogs(
+                hasVisibleEntry = service.windowView != null || service.detachingWindowView != null,
+                entryShownUptimeMs = service.entryShownUptimeMs,
+                nowUptimeMs = nowUptimeMs,
+            )
+        }
+
+        internal fun shouldDismissOnCloseSystemDialogs(
+            hasVisibleEntry: Boolean,
+            entryShownUptimeMs: Long,
+            nowUptimeMs: Long,
+            graceMs: Long = ENTRY_WAKE_GRACE_MS,
+        ): Boolean {
+            if (!hasVisibleEntry) return false
+            // 窗口还在创建（或刚被拆）时没有可保留的界面，关服务只会杀掉这次正在进行的唤起。
+            if (entryShownUptimeMs <= 0L) return false
+            return nowUptimeMs - entryShownUptimeMs > graceMs
+        }
 
         internal fun shouldCoalesceFreshEntry(
             hasWindow: Boolean,
@@ -982,13 +1064,25 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
             }
         }
 
-        fun show(context: Context, screenContextId: String?) {
-            context.applicationContext.startService(
-                Intent(context.applicationContext, EtaAssistantOverlayService::class.java)
-                    .setAction(ACTION_SHOW)
-                    .putExtra(EXTRA_SCREEN_CONTEXT_ID, screenContextId),
+        fun show(context: Context, screenContextId: String?): Boolean =
+            runCatching {
+                context.applicationContext.startService(
+                    Intent(context.applicationContext, EtaAssistantOverlayService::class.java)
+                        .setAction(ACTION_SHOW)
+                        .putExtra(EXTRA_SCREEN_CONTEXT_ID, screenContextId),
+                )
+            }.fold(
+                onSuccess = { true },
+                onFailure = { throwable ->
+                    EtaAssistantScreenContexts.release(screenContextId)
+                    // 系统会话期间进程可能已被判为后台，startService 会直接抛异常；
+                    // 这里必须留下可见记录，否则入口只会安静地什么都不发生。
+                    AndroidAgentLogger.warn(
+                        "Eta assistant overlay start failed: type=${throwable.safeLogType()}",
+                    )
+                    false
+                },
             )
-        }
 
         fun dismiss(context: Context) {
             context.applicationContext.stopService(

@@ -10,6 +10,7 @@ import android.graphics.Bitmap
 import android.service.voice.VoiceInteractionSession
 import android.view.View
 import io.github.mangi.eta.agent.runtime.ipc.BundleCompat
+import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.PlatformCompat
 
 /**
@@ -66,6 +67,7 @@ internal class EtaVoiceInteractionSession(context: Context) : VoiceInteractionSe
         super.onShow(args, showFlags)
         shown = true
         if (coalescedShow) return
+        AndroidAgentLogger.info("Eta assist session shown, handing entry to overlay")
         EtaAssistantOverlayService.show(context, screenContext?.id)
     }
 
@@ -85,19 +87,30 @@ internal class EtaVoiceInteractionSession(context: Context) : VoiceInteractionSe
 
     override fun onHide() {
         coalescedShow = false
-        EtaAssistantScreenContexts.release(screenContext?.id)
+        // 系统在手势结束等场景会紧接 onShow 就隐藏会话；此时快照已经交给浮窗，
+        // 关掉它会让浮窗读不到唤醒时的界面内容，因此由浮窗负责释放。
+        if (!shown) EtaAssistantScreenContexts.release(screenContext?.id)
         screenContext = null
         shown = false
+        AndroidAgentLogger.info("Eta assist session hidden")
         super.onHide()
     }
 
     override fun onBackPressed() {
+        AndroidAgentLogger.info("Eta assist session back pressed, closing overlay")
         EtaAssistantOverlayService.dismiss(context)
         hide()
     }
 
     override fun onCloseSystemDialogs() {
-        EtaAssistantOverlayService.dismiss(context)
+        // 系统关闭自己的对话框（HOME、手势结束、SystemUI 隐藏会话）也会走到这里，
+        // 它不代表用户要关掉 Eta 浮窗；唤醒宽限期内的这次回调必须忽略。
+        if (EtaAssistantOverlayService.closeSystemDialogsDismissesEntry()) {
+            AndroidAgentLogger.info("Eta assist close-system-dialogs dismissed overlay")
+            EtaAssistantOverlayService.dismiss(context)
+        } else {
+            AndroidAgentLogger.info("Eta assist close-system-dialogs kept overlay")
+        }
         hide()
     }
 
@@ -107,6 +120,9 @@ internal class EtaVoiceInteractionSession(context: Context) : VoiceInteractionSe
         if (!shown) EtaAssistantScreenContexts.release(screenContext?.id)
         screenContext = null
         context.unregisterReceiver(controlReceiver)
+        AndroidAgentLogger.info(
+            "Eta assist session destroyed, overlayVisible=${EtaAssistantOverlayService.hasVisibleEntry()}",
+        )
         super.onDestroy()
     }
 

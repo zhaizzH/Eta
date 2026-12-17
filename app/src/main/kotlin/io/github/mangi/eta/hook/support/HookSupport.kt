@@ -14,6 +14,9 @@ import io.github.mangi.eta.core.safeLogType
 
 internal object HookSupport {
 
+    @Volatile
+    private var cachedSystemContext: Context? = null
+
     /**
      * 查找 `SystemServer.startOtherServices`。
      *
@@ -116,6 +119,53 @@ internal object HookSupport {
             current = current.superclass
         }
         return null
+    }
+
+    /**
+     * 把类里名字含 [namePart] 的声明方法渲染成 `名称(参数简单名):返回类型` 列表。
+     *
+     * 厂商 SystemUI 可能换名或混淆助理分派点，安装失败时把这串签名写进 `hooks.missing`，
+     * 才能在 logcat 里直接看出是“类没找到”还是“方法签名变了”。
+     */
+    fun describeMethods(
+        clazz: Class<*>,
+        namePart: String,
+        limit: Int = 6,
+    ): String {
+        val methods = try {
+            clazz.declaredMethods.filter { it.name.contains(namePart, ignoreCase = true) }
+        } catch (_: SecurityException) {
+            emptyList()
+        } catch (_: LinkageError) {
+            emptyList()
+        }
+        if (methods.isEmpty()) {
+            return "${clazz.name} 没有名字含 \"$namePart\" 的声明方法"
+        }
+        val rendered = methods.take(limit).joinToString("; ") { method ->
+            "${method.name}(${method.parameterTypes.joinToString(",") { it.simpleName }}):" +
+                method.returnType.simpleName
+        }
+        val truncated = if (methods.size > limit) " …共 ${methods.size} 个" else ""
+        return "$rendered$truncated"
+    }
+
+    /**
+     * 进程内拿不到任何组件的 `mContext` 时，取系统上下文启动入口。
+     *
+     * SystemUI 与 system_server 都以系统身份运行，用系统上下文 `startActivity` 与用组件
+     * 自身字段里的 Context 等价；不在热路径重复解析，成功一次后缓存。
+     */
+    fun systemContextOrNull(): Context? {
+        cachedSystemContext?.let { return it }
+        return runCatching {
+            val activityThreadClass = Class.forName("android.app.ActivityThread")
+            val currentThread = activityThreadClass
+                .getDeclaredMethod("currentActivityThread")
+                .invoke(null)
+                ?: return@runCatching null
+            activityThreadClass.getDeclaredMethod("getSystemContext").invoke(currentThread) as? Context
+        }.getOrNull()?.also { cachedSystemContext = it }
     }
 
     fun getFieldValue(target: Any, name: String): Any? {

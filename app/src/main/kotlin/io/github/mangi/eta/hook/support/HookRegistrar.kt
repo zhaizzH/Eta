@@ -102,10 +102,15 @@ internal class HookInstallJournal(private val group: String) {
     ) {
         entries += HookInstallEntry(group, id, description, status, detail)
         // 模块日志只进 LSPosed 自己的日志，排查系统作用域问题需要一条直达 logcat 的记录。
-        android.util.Log.i(
-            "EtaHook",
-            "[$group] $id -> $status" + (detail?.let { " | $it" } ?: ""),
-        )
+        // 诊断输出不能成为安装路径的失败点：JVM 单元测试里 android.util.Log 未实现，会直接抛异常。
+        try {
+            android.util.Log.i(
+                "EtaHook",
+                "[$group] $id -> $status" + (detail?.let { " | $it" } ?: ""),
+            )
+        } catch (_: RuntimeException) {
+            // 未实现 android.util.Log 的环境（JVM 单元测试）只丢弃这条诊断记录。
+        }
     }
 }
 
