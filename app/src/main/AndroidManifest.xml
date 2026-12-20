@@ -49,6 +49,7 @@
 
     <queries>
         <package android:name="com.google.android.googlequicksearchbox" />
+        <package android:name="com.android.systemui" />
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
@@ -106,6 +107,8 @@
             android:excludeFromRecents="true"
             android:exported="true"
             android:noHistory="true"
+            android:autoRemoveFromRecents="true"
+            android:taskAffinity="io.github.mangi.eta.assist"
             android:process=":voice"
             android:showWhenLocked="true"
             android:theme="@style/Theme.EtaVoiceAssistBridge">

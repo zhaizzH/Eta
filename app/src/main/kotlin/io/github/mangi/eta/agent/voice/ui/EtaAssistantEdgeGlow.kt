@@ -1,6 +1,7 @@
 package io.github.mangi.eta.agent.voice.ui
 
 import android.content.Context
+import android.content.res.Resources
 import android.graphics.BlurMaskFilter
 import android.graphics.LinearGradient
 import android.graphics.Paint
@@ -17,6 +18,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
@@ -28,6 +30,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.shape.GenericShape
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.nativeCanvas
@@ -37,10 +41,13 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.pow
 import kotlin.math.sin
 import kotlinx.coroutines.isActive
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import io.github.mangi.eta.core.AndroidAgentLogger
+import org.lsposed.hiddenapibypass.HiddenApiBypass
 
 private const val POWER_BUTTON_HEIGHT_RATIO = 0.355f
 private const val POWER_HALO_HOLD_SECONDS = 0.06f
@@ -87,20 +94,181 @@ private val bottomLobePalettes = listOf(
     listOf(Color(0xFFFFE4B5).copy(alpha = 0.54f), Color.Transparent),
 )
 
+private const val HALF_PI = (Math.PI / 2.0).toFloat()
+
+/**
+ * 屏幕圆角几何：圆弧对应 exponent=2；一加/OPPO 的连续圆角是介于圆与方之间的
+ * superellipse（实测 OnePlus 7 Pro 的 rounded_top/bottom 路径约等于指数 3.5）。
+ */
+private data class ScreenCornerRadiiPx(
+    val topLeft: Float,
+    val topRight: Float,
+    val bottomLeft: Float,
+    val bottomRight: Float,
+    val exponent: Float = 2f,
+) {
+    fun uniform(radius: Float) = ScreenCornerRadiiPx(radius, radius, radius, radius, exponent)
+}
+
+private fun isContinuousCornerOem(): Boolean {
+    val brand = "${Build.BRAND} ${Build.MANUFACTURER}".lowercase()
+    return "oneplus" in brand || "oplus" in brand || "oppo" in brand || "realme" in brand
+}
+
+/** 系统圆角覆盖窗里的曲线尺寸系数：孔径 = 半径，指数在 continuous OEM 上取 3.5。 */
+private fun continuityExponent(): Float = if (isContinuousCornerOem()) 3.5f else 2f
+
+private fun Path.appendSuperellipseCorner(
+    cx: Float,
+    cy: Float,
+    rx: Float,
+    ry: Float,
+    sx: Float,
+    sy: Float,
+    exponent: Float,
+    startT: Float,
+    endT: Float,
+    steps: Int = 20,
+) {
+    val power = 2.0 / exponent
+    for (i in 0..steps) {
+        val t = startT + (endT - startT) * (i.toFloat() / steps)
+        val c = cos(t).coerceAtLeast(0f).toDouble().pow(power).toFloat()
+        val s = sin(t).coerceAtLeast(0f).toDouble().pow(power).toFloat()
+        lineTo(cx + sx * rx * c, cy + sy * ry * s)
+    }
+}
+
+private fun buildCornerClipShape(radii: ScreenCornerRadiiPx): Shape = GenericShape { size, _ ->
+    val w = size.width
+    val h = size.height
+    val n = radii.exponent
+    fun corner(cx: Float, cy: Float, r: Float, sx: Float, sy: Float, startT: Float, endT: Float) {
+        val power = 2.0 / n
+        for (i in 0..24) {
+            val t = startT + (endT - startT) * (i / 24f)
+            val c = cos(t).coerceAtLeast(0f).toDouble().pow(power).toFloat()
+            val s = sin(t).coerceAtLeast(0f).toDouble().pow(power).toFloat()
+            lineTo(cx + sx * r * c, cy + sy * r * s)
+        }
+    }
+    reset()
+    moveTo(radii.topLeft, 0f)
+    lineTo(w - radii.topRight, 0f)
+    corner(w - radii.topRight, radii.topRight, radii.topRight, 1f, -1f, HALF_PI, 0f)
+    lineTo(w, h - radii.bottomRight)
+    corner(w - radii.bottomRight, h - radii.bottomRight, radii.bottomRight, 1f, 1f, 0f, HALF_PI)
+    lineTo(radii.bottomLeft, h)
+    corner(radii.bottomLeft, h - radii.bottomLeft, radii.bottomLeft, -1f, 1f, HALF_PI, 0f)
+    lineTo(0f, radii.topLeft)
+    corner(radii.topLeft, radii.topLeft, radii.topLeft, -1f, -1f, 0f, HALF_PI)
+    close()
+}
+
+private val SCREEN_CORNER_DIMEN_NAMES = listOf(
+    "rounded_corner_radius",
+    "config_roundedCornerRadius",
+)
+
+private fun readPublicCornerRadii(display: Display?, fallbackPx: Float): ScreenCornerRadiiPx? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+    fun radius(position: Int): Float =
+        display?.getRoundedCorner(position)?.radius?.takeIf { it > 0 }?.toFloat() ?: fallbackPx
+    return ScreenCornerRadiiPx(
+        topLeft = radius(RoundedCorner.POSITION_TOP_LEFT),
+        topRight = radius(RoundedCorner.POSITION_TOP_RIGHT),
+        bottomLeft = radius(RoundedCorner.POSITION_BOTTOM_LEFT),
+        bottomRight = radius(RoundedCorner.POSITION_BOTTOM_RIGHT),
+    )
+}
+
+/**
+ * Android 10/11 的系统圆角一般由 SystemUI 的圆角覆盖窗绘制，半径来自
+ * com.android.systemui 的 rounded_corner_radius_top / bottom（一加 7 Pro 为 223px）。
+ */
+private fun readSystemUiCornerRadii(context: Context): ScreenCornerRadiiPx? = runCatching {
+    val systemUiRes = context.createPackageContext("com.android.systemui", Context.CONTEXT_IGNORE_SECURITY)
+        .resources
+    fun dimen(name: String): Float? {
+        val id = systemUiRes.getIdentifier(name, "dimen", "com.android.systemui")
+        if (id == 0) return null
+        return runCatching { systemUiRes.getDimension(id) }.getOrNull()?.takeIf { it > 0f }
+    }
+    val top = dimen("rounded_corner_radius_top")
+    val bottom = dimen("rounded_corner_radius_bottom")
+    val exponent = continuityExponent()
+    when {
+        top != null && bottom != null -> ScreenCornerRadiiPx(top, top, bottom, bottom, exponent)
+        top != null -> ScreenCornerRadiiPx(top, top, top, top, exponent)
+        bottom != null -> ScreenCornerRadiiPx(bottom, bottom, bottom, bottom, exponent)
+        else -> null
+    }
+}.getOrNull()
+
+private fun readHiddenCornerRadii(display: Display?): ScreenCornerRadiiPx? {
+    if (display == null) return null
+    return runCatching {
+        HiddenApiBypass.addHiddenApiExemptions(
+            "Landroid/view/Display;",
+            "Landroid/view/RoundedCorners;",
+            "Landroid/view/RoundedCorner;",
+        )
+        val corners = display.javaClass.getMethod("getRoundedCorners").invoke(display) ?: return@runCatching null
+        fun cornerRadius(position: Int): Float? = runCatching {
+            val corner = corners.javaClass
+                .getMethod("getRoundedCorner", Int::class.javaPrimitiveType)
+                .invoke(corners, position) ?: return@runCatching null
+            val radius = corner.javaClass.getMethod("getRadius").invoke(corner) as? Number
+            radius?.toFloat()?.takeIf { it > 0f }
+        }.getOrNull()
+        val topLeft = cornerRadius(0)
+        val topRight = cornerRadius(1)
+        val bottomLeft = cornerRadius(3)
+        val bottomRight = cornerRadius(2)
+        if (topLeft != null && topRight != null && bottomLeft != null && bottomRight != null) {
+            ScreenCornerRadiiPx(topLeft, topRight, bottomLeft, bottomRight)
+        } else {
+            null
+        }
+    }.getOrNull()
+}
+
+private fun readSystemDimenCornerRadii(): ScreenCornerRadiiPx? {
+    val resources = runCatching { Resources.getSystem() }.getOrNull() ?: return null
+    for (name in SCREEN_CORNER_DIMEN_NAMES) {
+        val id = runCatching { resources.getIdentifier(name, "dimen", "android") }.getOrDefault(0)
+        if (id == 0) continue
+        val px = runCatching { resources.getDimension(id) }.getOrNull() ?: continue
+        if (px > 0f) return ScreenCornerRadiiPx(0f, 0f, 0f, 0f).uniform(px)
+    }
+    return null
+}
+
+private fun queryScreenCornerRadiiPx(context: Context, fallbackPx: Float): ScreenCornerRadiiPx {
+    val display = (context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager)
+        ?.getDisplay(Display.DEFAULT_DISPLAY)
+    val fallback = ScreenCornerRadiiPx(0f, 0f, 0f, 0f).uniform(fallbackPx)
+    val publicRadii = readPublicCornerRadii(display, fallbackPx)
+    val resolved = publicRadii?.let { it to "public" }
+        ?: readSystemUiCornerRadii(context)?.let { it to "systemui" }
+        ?: readHiddenCornerRadii(display)?.let { it to "hidden" }
+        ?: readSystemDimenCornerRadii()?.let { it to "dimen" }
+        ?: (fallback to "fallback")
+    val radii = resolved.first
+    AndroidAgentLogger.info(
+        "EtaAssistantEdgeGlow cornerRadii source=${resolved.second} " +
+            "tl=${radii.topLeft} tr=${radii.topRight} bl=${radii.bottomLeft} br=${radii.bottomRight} " +
+            "exp=${radii.exponent}",
+    )
+    return radii
+}
+
 @Composable
-private fun rememberBottomCornerRadiiPx(): Pair<Float, Float> {
+private fun rememberScreenCornerRadiiPx(): ScreenCornerRadiiPx {
     val context = LocalContext.current
     val fallbackPx = with(LocalDensity.current) { 36.dp.toPx() }
     return remember(context, fallbackPx) {
-        // 圆角查询接口自 API 31 才存在，低版本沿用经验值兜底。
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return@remember fallbackPx to fallbackPx
-        val display = (context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager)
-            ?.getDisplay(Display.DEFAULT_DISPLAY)
-        val bottomLeft = display?.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT)
-            ?.radius?.takeIf { it > 0 }?.toFloat() ?: fallbackPx
-        val bottomRight = display?.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT)
-            ?.radius?.takeIf { it > 0 }?.toFloat() ?: fallbackPx
-        bottomLeft to bottomRight
+        queryScreenCornerRadiiPx(context, fallbackPx)
     }
 }
 
@@ -119,7 +287,11 @@ internal fun EtaAssistantEdgeGlow(
     var firstWakeComplete by remember { mutableStateOf(false) }
     val entranceFinished by rememberUpdatedState(onEntranceFinished)
     val currentLevel by rememberUpdatedState(level)
-    val (bottomLeftRadiusPx, bottomRightRadiusPx) = rememberBottomCornerRadiiPx()
+    val cornerRadii = rememberScreenCornerRadiiPx()
+    val bottomLeftRadiusPx = cornerRadii.bottomLeft
+    val bottomRightRadiusPx = cornerRadii.bottomRight
+    val cornerExponent = cornerRadii.exponent
+    val cornerClipShape = remember(cornerRadii) { buildCornerClipShape(cornerRadii) }
 
     val opacity by animateFloatAsState(
         targetValue = if (active || !firstWakeComplete) 1f else 0f,
@@ -173,7 +345,7 @@ internal fun EtaAssistantEdgeGlow(
         }
     }
 
-    Canvas(modifier.fillMaxSize()) {
+    Canvas(modifier.fillMaxSize().clip(cornerClipShape)) {
         val alpha = opacity
         if (alpha <= 0f || size.width <= 0f || size.height <= 0f) return@Canvas
         val width = size.width
@@ -227,24 +399,28 @@ internal fun EtaAssistantEdgeGlow(
             fullTrackPath.reset()
             fullTrackPath.moveTo(width - inset, powerY)
             fullTrackPath.lineTo(width - inset, height - inset - cornerR)
-            fullTrackPath.arcTo(
-                width - inset - cornerR * 2f,
-                height - inset - cornerR * 2f,
-                width - inset,
-                height - inset,
-                0f,
-                90f,
-                false,
+            fullTrackPath.appendSuperellipseCorner(
+                cx = width - inset - cornerR,
+                cy = height - inset - cornerR,
+                rx = cornerR,
+                ry = cornerR,
+                sx = 1f,
+                sy = 1f,
+                exponent = cornerExponent,
+                startT = 0f,
+                endT = HALF_PI,
             )
             fullTrackPath.lineTo(inset + cornerL, height - inset)
-            fullTrackPath.arcTo(
-                inset,
-                height - inset - cornerL * 2f,
-                inset + cornerL * 2f,
-                height - inset,
-                90f,
-                72f,
-                false,
+            fullTrackPath.appendSuperellipseCorner(
+                cx = inset + cornerL,
+                cy = height - inset - cornerL,
+                rx = cornerL,
+                ry = cornerL,
+                sx = -1f,
+                sy = 1f,
+                exponent = cornerExponent,
+                startT = HALF_PI,
+                endT = HALF_PI * 0.2f,
             )
 
             pathMeasure.setPath(fullTrackPath, false)
@@ -353,24 +529,28 @@ internal fun EtaAssistantEdgeGlow(
         cradleRimPath.reset()
         cradleRimPath.moveTo(inset, height - inset - cornerL - rimClimb)
         cradleRimPath.lineTo(inset, height - inset - cornerL)
-        cradleRimPath.arcTo(
-            inset,
-            height - inset - cornerL * 2f,
-            inset + cornerL * 2f,
-            height - inset,
-            180f,
-            -90f,
-            false,
+        cradleRimPath.appendSuperellipseCorner(
+            cx = inset + cornerL,
+            cy = height - inset - cornerL,
+            rx = cornerL,
+            ry = cornerL,
+            sx = -1f,
+            sy = 1f,
+            exponent = cornerExponent,
+            startT = 0f,
+            endT = HALF_PI,
         )
         cradleRimPath.lineTo(width - inset - cornerR, height - inset)
-        cradleRimPath.arcTo(
-            width - inset - cornerR * 2f,
-            height - inset - cornerR * 2f,
-            width - inset,
-            height - inset,
-            90f,
-            -90f,
-            false,
+        cradleRimPath.appendSuperellipseCorner(
+            cx = width - inset - cornerR,
+            cy = height - inset - cornerR,
+            rx = cornerR,
+            ry = cornerR,
+            sx = 1f,
+            sy = 1f,
+            exponent = cornerExponent,
+            startT = HALF_PI,
+            endT = 0f,
         )
         cradleRimPath.lineTo(width - inset, height - inset - cornerR - rimClimb)
 
