@@ -1,8 +1,8 @@
 # Eta 一加 7 Pro / Android 10 移植版发布流程
 
 本仓库 `zhaizzH/Eta` 是上游 [Mangi-11/Eta](https://github.com/Mangi-11/Eta) 的非官方移植分支。
-发布流程与上游相同：通过 `v*` 标签触发 `.github/workflows/android-release.yml` 构建并生成
-Release 草稿，App 内更新检查读取本仓库的 `releases/latest`。
+发布流程：通过 `v*` 标签触发 `.github/workflows/android-release.yml` 构建、校验并**直接发布**
+Release，无需人工确认；App 内更新检查读取本仓库的 `releases/latest`。
 
 ## 配置签名 Secrets
 
@@ -76,10 +76,9 @@ gh secret set ETA_RELEASE_KEY_PASSWORD --repo zhaizzH/Eta
    git push origin v4.0.3
    ```
 
-5. 等待 `Eta Build` 工作流完成，然后：
-   1. 在仓库的 `Releases` 中打开 `v4.0.3` 草稿，确认附件为 `Eta-v4.0.3.apk`；
-   2. 改写发布说明（注明基于的上游版本与本次移植改动）；
-   3. 检查版本、说明和附件后手动发布。发布后 App 内「检查更新」即可读取到该版本。
+5. 等待 `Eta Build` 工作流完成：Lint、单元测试与 APK 构建全部通过后，工作流会自动创建并直接
+   发布附带 `Eta-v4.0.3.apk` 的 Release（标题带移植版标识，并标记为 latest）。发布完成后 App 内
+   「检查更新」即可读取到该版本；可在仓库 `Releases` 页面确认附件与自动生成的变更说明。
 
 ## 构建与检查
 
@@ -90,6 +89,6 @@ gh secret set ETA_RELEASE_KEY_PASSWORD --repo zhaizzH/Eta
 - 推送 `v*` 标签
 - 在 GitHub 的 `Actions > Eta Build` 中手动运行
 
-同一工作流会并行执行 Lint 与单元测试。检查失败不影响 APK 上传，但推送标签时不会创建
-Release 草稿。非标签构建会在版本名后追加构建元数据 `+<短提交号>`；只有标签构建产出不带
+同一工作流会并行执行 Lint 与单元测试。检查失败不影响 APK 上传，但推送标签时不会发布
+Release。非标签构建会在版本名后追加构建元数据 `+<短提交号>`；只有标签构建产出不带
 后缀的正式版本名。
