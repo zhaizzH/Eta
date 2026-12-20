@@ -16,20 +16,37 @@ import io.github.mangi.eta.agent.terminal.linux.SharedFolderMounts
 
 /**
  * toybox 的 `setsid` 直到较新版本才支持 `-w`；Android 10 机型普遍不识别该选项。
- * 按 SDK 版本推断不可靠，这里实际执行一次探测并缓存结果。
+ * 按 SDK 版本推断不可靠，这里对实际使用的命令执行一次探测并缓存结果，
+ * 并区分“命令不存在”（遵循 allowTreeFallback 的失败关闭语义）与“命令存在但不支持 -w”
+ * （Android 10 走无独立会话的回退路径）。
  */
-private val setsidSupportsWait: Boolean by lazy {
-    runCatching {
-        val probe = ProcessBuilder("setsid", "-w", "true")
-            .redirectErrorStream(true)
-            .start()
-        val finished = probe.waitFor(2, TimeUnit.SECONDS)
-        if (!finished) probe.destroy()
-        finished && probe.exitValue() == 0
-    }.getOrDefault(false)
+private enum class SetsidSupport { MISSING, NO_WAIT_FLAG, READY }
+
+private val setsidSupportCache = java.util.concurrent.ConcurrentHashMap<String, SetsidSupport>()
+
+private fun setsidSupport(command: String): SetsidSupport = setsidSupportCache.getOrPut(command) {
+    val probe = try {
+        ProcessBuilder(command, "-w", "true").redirectErrorStream(true).start()
+    } catch (_: IOException) {
+        return@getOrPut SetsidSupport.MISSING
+    }
+    val finished = runCatching { probe.waitFor(2, TimeUnit.SECONDS) }.getOrDefault(false)
+    if (!finished) {
+        probe.destroy()
+        return@getOrPut SetsidSupport.NO_WAIT_FLAG
+    }
+    if (probe.exitValue() == 0) SetsidSupport.READY else SetsidSupport.NO_WAIT_FLAG
 }
 
 /** 负责 Shell 进程的启动接纳、所有权识别、进程树终止与回收。 */
+/**
+ * 终端启动路径同时被纯 JVM 单元测试覆盖，那里 Android 的 SystemClock/Log 未 mock；
+ * 日志仅用于诊断，不能影响启动流程本身。
+ */
+private fun logWarn(key: String, message: () -> String) {
+    runCatching { AndroidAgentLogger.warnThrottled(key, message = message) }
+}
+
 internal class ShellProcessSupervisor(
     private val allowTreeFallback: Boolean = !isAndroidRuntime(),
     private val setsidCommand: String = "setsid",
@@ -100,7 +117,7 @@ internal class ShellProcessSupervisor(
             ownershipFile.delete()
             return null
         } catch (error: java.io.IOException) {
-            AndroidAgentLogger.warnThrottled("shell_launcher_io") {
+            logWarn("shell_launcher_io") {
                 "Agent terminal stage=launcher outcome=io_error error=${error.javaClass.simpleName} message=${error.message}"
             }
             ownershipFile.delete()
@@ -117,7 +134,7 @@ internal class ShellProcessSupervisor(
             }
             builder.redirectErrorStream(mergeStderr).start()
         }.getOrElse { error ->
-            AndroidAgentLogger.warnThrottled("shell_start_failed") {
+            logWarn("shell_start_failed") {
                 "Agent terminal stage=start identity=$identity outcome=error error=${error.javaClass.simpleName} message=${error.message}"
             }
             ownershipFile.delete()
@@ -143,7 +160,7 @@ internal class ShellProcessSupervisor(
             processMetadata[process] === metadata && !isClosing
         }
         if (ownership == null || !stillAccepted) {
-            AndroidAgentLogger.warnThrottled("shell_ownership_missing") {
+            logWarn("shell_ownership_missing") {
                 "Agent terminal stage=ownership identity=$identity outcome=missing accepted=$stillAccepted"
             }
             terminateAndReap(process, metadata)
@@ -266,15 +283,17 @@ internal class ShellProcessSupervisor(
                 "$payload; eta_status=${'$'}?; $cleanupGroup; exit ${'$'}eta_status"
         val treeScript =
             "printf '%s tree\\n' \"${'$'}${'$'}\" > $path; $payload"
-        // 部分 Android 10 机型的 toybox setsid 不识别 -w，直接 exec 会立即失败。
-        // 这类设备走无独立会话的回退路径，否则所有权标记永远写不出来。
-        if (!setsidSupportsWait) {
-            return "$exportOwner; $treeScript"
-        }
         val fallback = if (allowTreeFallback) {
             treeScript
         } else {
             "printf '%s unavailable\\n' \"${'$'}${'$'}\" > $path; exit 126"
+        }
+        when (setsidSupport(setsidCommand)) {
+            // 部分 Android 10 机型的 toybox setsid 不识别 -w，直接 exec 会立即失败。
+            // 这类设备走无独立会话的回退路径，否则所有权标记永远写不出来。
+            SetsidSupport.NO_WAIT_FLAG -> return "$exportOwner; $treeScript"
+            SetsidSupport.MISSING -> return "$exportOwner; $fallback"
+            SetsidSupport.READY -> Unit
         }
         val safeSetsid = shellQuote(setsidCommand)
         return "$exportOwner; if command -v $safeSetsid >/dev/null 2>&1; then " +
