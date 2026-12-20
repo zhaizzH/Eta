@@ -58,13 +58,13 @@ gh secret set ETA_RELEASE_KEY_PASSWORD --repo zhaizzH/Eta
 
 2. 递增 `app/build.gradle.kts` 中的 `versionCode` 与 `versionName`：
    - `versionCode` 规则为 `yyyyMMdd` + 两位当日序号（01 起），只能递增；
-   - `versionName` 采用点分数字，并在上游版本后追加本分支修订号，例如上游 `4.0.2` 对应本分支
-     首发 `4.0.2.1`，后续修补递增为 `4.0.2.2`。
+   - `versionName` 必须保持三段点分数字（部分协议会把版本号作为 `client_version` 上报），
+     在上游版本之后递增：上游 `4.0.2` 之后本分支首发 `4.0.3`，后续依次递增为 `4.0.4`。
 
 3. 提交版本号改动并推送 `main`：
 
    ```bash
-   git commit -am "chore(release): 准备发布 4.0.2.1"
+   git commit -am "port(release): 准备发布 4.0.3"
    git push origin main
    ```
 
@@ -72,12 +72,12 @@ gh secret set ETA_RELEASE_KEY_PASSWORD --repo zhaizzH/Eta
    拒绝创建 Release）：
 
    ```bash
-   git tag v4.0.2.1
-   git push origin v4.0.2.1
+   git tag v4.0.3
+   git push origin v4.0.3
    ```
 
 5. 等待 `Eta Build` 工作流完成，然后：
-   1. 在仓库的 `Releases` 中打开 `v4.0.2.1` 草稿，确认附件为 `Eta-v4.0.2.1.apk`；
+   1. 在仓库的 `Releases` 中打开 `v4.0.3` 草稿，确认附件为 `Eta-v4.0.3.apk`；
    2. 改写发布说明（注明基于的上游版本与本次移植改动）；
    3. 检查版本、说明和附件后手动发布。发布后 App 内「检查更新」即可读取到该版本。
 
