@@ -9,6 +9,7 @@ import android.graphics.PixelFormat
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
@@ -357,7 +358,10 @@ object GestureIndicator {
             x = 0
             y = 0
             windowAnimations = 0
-            setFitInsetsTypes(0)
+            // API 30 起才有 setFitInsetsTypes，低版本保持系统默认插入行为。
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                setFitInsetsTypes(0)
+            }
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         }
         var hostRef: FallbackOverlayHost? = null
