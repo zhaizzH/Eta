@@ -1,11 +1,13 @@
-# Eta
+# Eta · OnePlus 7 Pro / Android 10 Port
 
 [简体中文](README.md) | **English**
 
+> **Unofficial port notice**: This repository is an unofficial community port of [Eta](https://github.com/Mangi-11/Eta), adapted for the **OnePlus 7 Pro (GM1910) / Android 10 (API 29) / HydrogenOS 10**. It is not an official upstream release. Upstream copyright belongs to Mangi-11; both the upstream project and this port's modifications are licensed under **GPL-3.0**—see [LICENSE](LICENSE) and [Port Notice](NOTICE.md#english-summary). This fork is not affiliated with or endorsed by the upstream author or OnePlus/OPPO, and is provided "as is" without warranty.
+
 [![GitHub Stars](https://img.shields.io/github/stars/Mangi-11/Eta?logo=github&label=Stars&color=1677FF)](https://github.com/Mangi-11/Eta/stargazers)
 [![Total GitHub Releases downloads](https://img.shields.io/github/downloads/Mangi-11/Eta/total?logo=github&label=Downloads&color=1677FF)](https://github.com/Mangi-11/Eta/releases)
-![minSdk 34](https://img.shields.io/badge/minSdk-34-3DDC84?logo=android&logoColor=white)
-![Deep integrations for ColorOS and HyperOS](https://img.shields.io/badge/ROM%20Integrations-ColorOS%20%26%20HyperOS-1677FF)
+![minSdk 29](https://img.shields.io/badge/minSdk-29-3DDC84?logo=android&logoColor=white)
+![Port target: OnePlus 7 Pro / Android 10 / HydrogenOS 10](https://img.shields.io/badge/Port-OnePlus%207%20Pro%20%C2%B7%20Android%2010%20%C2%B7%20HydrogenOS%2010-1677FF)
 [![GPL-3.0 License](https://img.shields.io/github/license/Mangi-11/Eta?color=1677FF)](LICENSE)
 
 <a href="https://trendshift.io/repositories/116433"><img src="https://trendshift.io/api/badge/trendshift/repositories/116433/daily?language=Kotlin" alt="Eta · Trendshift Kotlin Daily" width="250" height="55"></a>
@@ -21,7 +23,7 @@ Benchmarked against built-in OEM system assistants, Eta integrates deeply with A
 - **Native digital assistant & system entry points**: set Eta as Android's default digital assistant to wake it with screen context from the power button (succeeding earlier Xposed hooks for Breeno and Super XiaoAI), with Android 16+ Live Updates / Fluid Cloud, plus power-button routing (Eta or Gemini) and Google Circle to Search on compatible ROMs.
 - **Full Agent Runtime & extensions**: implements its own Agent Runtime and Agent Loop, with parallel Subagents, scheduled tasks, a mobile PTY terminal & Linux environment, AI image generation, long-term memory, Skills, MCP, and Tavern character companionship.
 
-Bring your own **API key (BYOK)** or sign in with a **Codex (ChatGPT) / Grok subscription**—you choose the model. Requires **Android 14+** across phone brands, with core features available without root; Root and LSPosed unlock the background virtual display, deep personal context, and ROM entry points.
+Bring your own **API key (BYOK)** or sign in with a **Codex (ChatGPT) / Grok subscription**—you choose the model. This port targets an **OnePlus 7 Pro on Android 10 (API 29) with HydrogenOS 10** and has only been adapted and verified for that device/OS combination; upstream supports **Android 14+** across phone brands, with core features available without root and Root/LSPosed unlocking the background virtual display, deep personal context, and ROM entry points.
 
 [Download APK](https://github.com/Mangi-11/Eta/releases) · [Use Cases](#what-you-can-ask-eta) · [Capabilities](#core-capabilities) · [Permissions](#permissions--device-support) · [Getting Started](#getting-started) · [Why I Built Eta](docs/WHY_ETA_EN.md)
 
@@ -145,5 +147,7 @@ For feature requests, bug reports, or contributions, feel free to share your ide
 Copyright © 2026 [蛮吉 (Mangi-11)](https://github.com/Mangi-11)
 
 This project is open source under GPL-3.0; see [LICENSE](LICENSE) for details.
+
+This repository is an unofficial port for the OnePlus 7 Pro / Android 10 / HydrogenOS 10. Modifications in this fork are likewise released under GPL-3.0; see the [Port Notice](NOTICE.md#english-summary) for details.
 
 <sub>Community: <a href="https://linux.do">LINUX DO</a></sub>

@@ -1,11 +1,13 @@
-# Eta
+# Eta · 一加 7 Pro / Android 10 适配版
 
 **简体中文** | [English](README_EN.md)
 
+> **非官方移植声明**：本仓库是 [Eta](https://github.com/Mangi-11/Eta) 的非官方社区移植分支，面向**一加 7 Pro（GM1910）/ Android 10（API 29）/ 氢OS 10** 适配，不是上游官方发布版本。上游版权归蛮吉（Mangi-11）所有；本分支与上游修改部分均以 **GPL-3.0** 发布，详见 [LICENSE](LICENSE) 与 [适配与移植声明](NOTICE.md)。本分支与上游作者、一加/OPPO 无隶属或合作关系，按“现状”提供、不附带担保。
+
 [![GitHub Stars](https://img.shields.io/github/stars/Mangi-11/Eta?logo=github&label=Stars&color=1677FF)](https://github.com/Mangi-11/Eta/stargazers)
 [![GitHub Releases 累计下载量](https://img.shields.io/github/downloads/Mangi-11/Eta/total?logo=github&label=Downloads&color=1677FF)](https://github.com/Mangi-11/Eta/releases)
-![minSdk 34](https://img.shields.io/badge/minSdk-34-3DDC84?logo=android&logoColor=white)
-![Deep integrations for ColorOS and HyperOS](https://img.shields.io/badge/ROM%20Integrations-ColorOS%20%26%20HyperOS-1677FF)
+![minSdk 29](https://img.shields.io/badge/minSdk-29-3DDC84?logo=android&logoColor=white)
+![Port target: OnePlus 7 Pro / Android 10 / HydrogenOS 10](https://img.shields.io/badge/Port-OnePlus%207%20Pro%20%C2%B7%20Android%2010%20%C2%B7%20HydrogenOS%2010-1677FF)
 [![GPL-3.0 License](https://img.shields.io/github/license/Mangi-11/Eta?color=1677FF)](LICENSE)
 
 <a href="https://trendshift.io/repositories/116433"><img src="https://trendshift.io/api/badge/trendshift/repositories/116433/daily?language=Kotlin" alt="Eta · Trendshift Kotlin 日榜" width="250" height="55"></a>
@@ -21,7 +23,7 @@ Eta 对标手机厂商预装的一方系统助手，围绕 Android 系统服务�
 - **原生数字助理与系统入口**：将系统默认数字助理切换为 Eta 后，长按电源键即可带屏直唤（早期曾通过 Xposed 接管小布助手与超级小爱，现已演进为原生数字助理），支持 Android 16+ 实时活动（Live Updates / 流体云），并在适配 ROM 上支持电源键路由（唤起 Eta 或 Gemini）与解锁 Google 一圈即搜。
 - **完整的 Agent Runtime 与扩展**：独立实现 Agent Runtime 与 Agent Loop，内置并发 Subagent、定时任务、移动端 PTY 终端与 Linux、AI 生图、长期记忆、Skills、MCP 与酒馆角色陪伴。
 
-支持自备 **API Key（BYOK）** 及 **Codex（ChatGPT）/ Grok 订阅登录**，模型由你自由选择。支持 **Android 14+** 设备，不限品牌，基础功能免 Root；Root 与 LSPosed 可进一步解锁后台虚拟屏、深层个人上下文与系统入口增强。
+支持自备 **API Key（BYOK）** 及 **Codex（ChatGPT）/ Grok 订阅登录**，模型由你自由选择。本移植分支面向 **Android 10（API 29）** 的一加 7 Pro（氢OS 10），仅对该机型与系统组合做了适配验证；上游原版支持 Android 14+ 设备，基础功能免 Root，Root 与 LSPosed 可进一步解锁后台虚拟屏、深层个人上下文与系统入口增强。
 
 [下载 APK](https://github.com/Mangi-11/Eta/releases) · [使用场景](#你可以直接对-eta-说) · [核心能力](#核心能力) · [权限分层](#权限与设备支持) · [快速开始](#快速开始) · [为什么做 Eta](docs/WHY_ETA.md)
 
@@ -143,5 +145,7 @@ AI 时代下，处理外部 PR 变得比以往更加困难：大量由 AI 生成
 Copyright © 2026 [蛮吉 (Mangi-11)](https://github.com/Mangi-11)
 
 本项目基于 GPL-3.0 开源，详情请参阅 [LICENSE](LICENSE)。
+
+本仓库为面向一加 7 Pro / Android 10 / 氢OS 10 的非官方移植分支，修改部分同样以 GPL-3.0 发布，详见 [适配与移植声明](NOTICE.md)。
 
 <sub>社区：<a href="https://linux.do">LINUX DO</a></sub>
