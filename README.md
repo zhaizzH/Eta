@@ -5,7 +5,7 @@
 > **非官方移植声明**：本仓库是 [Eta](https://github.com/Mangi-11/Eta) 的非官方社区移植分支，面向**一加 7 Pro（GM1910）/ Android 10（API 29）/ 氢OS 10** 适配，不是上游官方发布版本。上游版权归蛮吉（Mangi-11）所有；本分支与上游修改部分均以 **GPL-3.0** 发布，详见 [LICENSE](LICENSE) 与 [适配与移植声明](NOTICE.md)。本分支与上游作者、一加/OPPO 无隶属或合作关系，按“现状”提供、不附带担保。
 
 [![GitHub Stars](https://img.shields.io/github/stars/Mangi-11/Eta?logo=github&label=Stars&color=1677FF)](https://github.com/Mangi-11/Eta/stargazers)
-[![GitHub Releases 累计下载量](https://img.shields.io/github/downloads/Mangi-11/Eta/total?logo=github&label=Downloads&color=1677FF)](https://github.com/Mangi-11/Eta/releases)
+[![GitHub Releases 累计下载量](https://img.shields.io/github/downloads/zhaizzH/Eta/total?logo=github&label=Downloads&color=1677FF)](https://github.com/zhaizzH/Eta/releases)
 ![minSdk 29](https://img.shields.io/badge/minSdk-29-3DDC84?logo=android&logoColor=white)
 ![Port target: OnePlus 7 Pro / Android 10 / HydrogenOS 10](https://img.shields.io/badge/Port-OnePlus%207%20Pro%20%C2%B7%20Android%2010%20%C2%B7%20HydrogenOS%2010-1677FF)
 [![GPL-3.0 License](https://img.shields.io/github/license/Mangi-11/Eta?color=1677FF)](LICENSE)
@@ -25,7 +25,7 @@ Eta 对标手机厂商预装的一方系统助手，围绕 Android 系统服务�
 
 支持自备 **API Key（BYOK）** 及 **Codex（ChatGPT）/ Grok 订阅登录**，模型由你自由选择。本移植分支面向 **Android 10（API 29）** 的一加 7 Pro（氢OS 10），仅对该机型与系统组合做了适配验证；上游原版支持 Android 14+ 设备，基础功能免 Root，Root 与 LSPosed 可进一步解锁后台虚拟屏、深层个人上下文与系统入口增强。
 
-[下载 APK](https://github.com/Mangi-11/Eta/releases) · [使用场景](#你可以直接对-eta-说) · [核心能力](#核心能力) · [权限分层](#权限与设备支持) · [快速开始](#快速开始) · [为什么做 Eta](docs/WHY_ETA.md)
+[下载 APK](https://github.com/zhaizzH/Eta/releases) · [使用场景](#你可以直接对-eta-说) · [核心能力](#核心能力) · [权限分层](#权限与设备支持) · [快速开始](#快速开始) · [为什么做 Eta](docs/WHY_ETA.md)
 
 ## 你可以直接对 Eta 说
 
@@ -96,7 +96,7 @@ Eta 对标手机厂商预装的一方系统助手，围绕 Android 系统服务�
 
 ## 快速开始
 
-1. 从 [Releases](https://github.com/Mangi-11/Eta/releases) 下载安装 APK，在「模型提供商」配置 API Key（或登录 Codex / Grok 订阅）并添加模型。
+1. 从 [Releases](https://github.com/zhaizzH/Eta/releases) 下载安装 APK，在「模型提供商」配置 API Key（或登录 Codex / Grok 订阅）并添加模型。
 2. 打开「权限管理」页面按需授予系统与工具权限，并在系统中为 Eta 开启自启动与后台锁定。
 3. （可选）进入「Linux 工具环境」安装发行版与常用工具。
 4. （可选，Root / LSPosed 设备）授予 Eta Root 权限，并在 LSPosed 管理器中激活 Eta 模块、勾选对应作用域后重启手机。

@@ -87,6 +87,7 @@ internal object AppUpdateChecker {
         .readTimeout(8, TimeUnit.SECONDS)
         .build()
 
-    private const val LATEST_RELEASE_URL = "https://api.github.com/repos/Mangi-11/Eta/releases/latest"
+    // 本项目（一加 7 Pro / Android 10 移植分支）的 GitHub Releases 更新源。
+    private const val LATEST_RELEASE_URL = "https://api.github.com/repos/zhaizzH/Eta/releases/latest"
     private const val USER_AGENT = "Eta-Update-Checker"
 }

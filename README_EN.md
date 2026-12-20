@@ -5,7 +5,7 @@
 > **Unofficial port notice**: This repository is an unofficial community port of [Eta](https://github.com/Mangi-11/Eta), adapted for the **OnePlus 7 Pro (GM1910) / Android 10 (API 29) / HydrogenOS 10**. It is not an official upstream release. Upstream copyright belongs to Mangi-11; both the upstream project and this port's modifications are licensed under **GPL-3.0**—see [LICENSE](LICENSE) and [Port Notice](NOTICE.md#english-summary). This fork is not affiliated with or endorsed by the upstream author or OnePlus/OPPO, and is provided "as is" without warranty.
 
 [![GitHub Stars](https://img.shields.io/github/stars/Mangi-11/Eta?logo=github&label=Stars&color=1677FF)](https://github.com/Mangi-11/Eta/stargazers)
-[![Total GitHub Releases downloads](https://img.shields.io/github/downloads/Mangi-11/Eta/total?logo=github&label=Downloads&color=1677FF)](https://github.com/Mangi-11/Eta/releases)
+[![Total GitHub Releases downloads](https://img.shields.io/github/downloads/zhaizzH/Eta/total?logo=github&label=Downloads&color=1677FF)](https://github.com/zhaizzH/Eta/releases)
 ![minSdk 29](https://img.shields.io/badge/minSdk-29-3DDC84?logo=android&logoColor=white)
 ![Port target: OnePlus 7 Pro / Android 10 / HydrogenOS 10](https://img.shields.io/badge/Port-OnePlus%207%20Pro%20%C2%B7%20Android%2010%20%C2%B7%20HydrogenOS%2010-1677FF)
 [![GPL-3.0 License](https://img.shields.io/github/license/Mangi-11/Eta?color=1677FF)](LICENSE)
@@ -25,7 +25,7 @@ Benchmarked against built-in OEM system assistants, Eta integrates deeply with A
 
 Bring your own **API key (BYOK)** or sign in with a **Codex (ChatGPT) / Grok subscription**—you choose the model. This port targets an **OnePlus 7 Pro on Android 10 (API 29) with HydrogenOS 10** and has only been adapted and verified for that device/OS combination; upstream supports **Android 14+** across phone brands, with core features available without root and Root/LSPosed unlocking the background virtual display, deep personal context, and ROM entry points.
 
-[Download APK](https://github.com/Mangi-11/Eta/releases) · [Use Cases](#what-you-can-ask-eta) · [Capabilities](#core-capabilities) · [Permissions](#permissions--device-support) · [Getting Started](#getting-started) · [Why I Built Eta](docs/WHY_ETA_EN.md)
+[Download APK](https://github.com/zhaizzH/Eta/releases) · [Use Cases](#what-you-can-ask-eta) · [Capabilities](#core-capabilities) · [Permissions](#permissions--device-support) · [Getting Started](#getting-started) · [Why I Built Eta](docs/WHY_ETA_EN.md)
 
 ## What You Can Ask Eta
 
@@ -96,7 +96,7 @@ See [Device Support & Permissions](docs/ROOTLESS_SUPPORT.md) for full details.
 
 ## Getting Started
 
-1. Download and install the APK from [Releases](https://github.com/Mangi-11/Eta/releases), then open **Model providers** to configure an API key (or sign in with Codex / Grok) and add a model.
+1. Download and install the APK from [Releases](https://github.com/zhaizzH/Eta/releases), then open **Model providers** to configure an API key (or sign in with Codex / Grok) and add a model.
 2. Open **Permissions** to grant the permissions you need, and enable autostart and lock Eta in Recents in your system settings.
 3. *(Optional)* Open **Linux tool environment** to install a Linux distribution and common tools.
 4. *(Optional, for Root / LSPosed devices)* Grant Root access to Eta, activate the Eta module in LSPosed Manager, select the required scopes, and reboot your device.
