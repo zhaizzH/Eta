@@ -457,6 +457,7 @@ internal object AppFunctionNativeBridge {
         }
     }
 
+    @RequiresApi(Build.VERSION_CODES.S)
     private fun genericDocumentToJson(doc: GenericDocument, depth: Int = 0): JSONObject {
         val result = JSONObject()
         if (depth >= MAX_JSON_DEPTH) return result
@@ -490,6 +491,7 @@ internal object AppFunctionNativeBridge {
         return result
     }
 
+    @RequiresApi(Build.VERSION_CODES.S)
     private fun jsonObjectToGenericDocument(
         json: JSONObject,
         paramTypes: Map<String, AppFunctionDataType>,
@@ -511,6 +513,7 @@ internal object AppFunctionNativeBridge {
         return builder.build()
     }
 
+    @RequiresApi(Build.VERSION_CODES.S)
     private fun writeProperty(
         builder: GenericDocument.Builder<*>,
         key: String,
@@ -563,6 +566,7 @@ internal object AppFunctionNativeBridge {
         }
     }
 
+    @RequiresApi(Build.VERSION_CODES.S)
     private fun writeArrayProperty(
         builder: GenericDocument.Builder<*>,
         key: String,
@@ -633,6 +637,7 @@ internal object AppFunctionNativeBridge {
         }
     }
 
+    @RequiresApi(Build.VERSION_CODES.S)
     private fun writeInferredProperty(
         builder: GenericDocument.Builder<*>,
         key: String,
@@ -656,6 +661,7 @@ internal object AppFunctionNativeBridge {
         }
     }
 
+    @RequiresApi(Build.VERSION_CODES.S)
     private fun writeInferredArray(
         builder: GenericDocument.Builder<*>,
         key: String,
