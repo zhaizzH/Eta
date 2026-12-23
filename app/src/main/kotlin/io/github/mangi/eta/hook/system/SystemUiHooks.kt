@@ -38,6 +38,7 @@ internal object SystemUiHooks {
             hookOcrLongPress(hooks, classLoader, logger)
             hookAssistManager(hooks, classLoader)
             hookCommandQueue(hooks, classLoader)
+            hookOemAssistantDispatch(hooks, classLoader)
         }
     }
 
@@ -116,6 +117,89 @@ internal object SystemUiHooks {
             id = "systemui.command-queue-assist",
             description = "CommandQueue.startAssist",
         )
+    }
+
+    /**
+     * 厂商版 `AssistManager` 里有两条与默认助理设置无关的硬编码分支，真机（氢OS 10 /
+     * ColorOS 7 的 `OPSystemUI`）实测存在：
+     *
+     * - `launchHeyTapVoiceAssist()` 直接 `startService` 小布的
+     *   `com.heytap.speechassist/.core.SpeechService`。`startAssist(Bundle)` 只要发现派发
+     *   Bundle 带 `com.heytap.speechassist=true` 就走这条分支而不是 `startAssistInternal`，
+     *   于是 Eta 入口与被吞掉的原派发之间只要有任何一条路径落到这里，小布就会被拉起来。
+     * - `startAssistActivity()` 在 `assist_structure_enabled` 打开时无条件 `showDisclosure()`，
+     *   弹出系统隐私声明横幅；这条横幅不属于 Eta 的唤醒流程，会盖在 Eta 浮窗上。
+     *
+     * 目标为 Eta 时前者改判为拉起 Eta 入口并吞掉，后者直接跳过；其余目标一律走原逻辑。
+     */
+    private fun hookOemAssistantDispatch(
+        hooks: HookRegistrar,
+        classLoader: ClassLoader,
+    ) {
+        val assistManagerClass = HookSupport.findClassOrNull(classLoader, ModuleConfig.ASSIST_MANAGER_CLASS)
+        if (assistManagerClass == null) {
+            hooks.skipped(
+                id = "systemui.oem-voice-assist",
+                description = "AssistManager.launchHeyTapVoiceAssist",
+                detail = "未找到类 ${ModuleConfig.ASSIST_MANAGER_CLASS}，跳过厂商助手硬编码分支拦截",
+            )
+            return
+        }
+        val logger = hooks.logger
+
+        val heyTapLaunchMethod = HookSupport.findMethod(assistManagerClass, "launchHeyTapVoiceAssist")
+        if (heyTapLaunchMethod == null) {
+            hooks.skipped(
+                id = "systemui.oem-voice-assist",
+                description = "AssistManager.launchHeyTapVoiceAssist",
+                detail = "AssistManager 没有 launchHeyTapVoiceAssist()，跳过厂商助手硬编码分支拦截",
+            )
+        } else {
+            hooks.intercept(
+                id = "systemui.oem-voice-assist",
+                executable = heyTapLaunchMethod,
+                description = "AssistManager.launchHeyTapVoiceAssist",
+            ) { chain ->
+                val target = Prefs.powerAssistantTarget()
+                if (target != PowerAssistantTarget.ETA) {
+                    return@intercept chain.proceed()
+                }
+                val context = resolveContext(chain.getThisObject())
+                if (context == null) {
+                    logger.warnThrottled("systemui_heytap_context") {
+                        "SystemUI: launchHeyTapVoiceAssist 缺少 Context，回退原逻辑"
+                    }
+                    return@intercept chain.proceed()
+                }
+                if (EtaAssistLaunch.launch(context, target, logger, "SystemUI launchHeyTapVoiceAssist")) {
+                    null
+                } else {
+                    chain.proceed()
+                }
+            }
+        }
+
+        val showDisclosureMethod = HookSupport.findMethod(assistManagerClass, "showDisclosure")
+        if (showDisclosureMethod == null) {
+            hooks.skipped(
+                id = "systemui.assist-disclosure",
+                description = "AssistManager.showDisclosure",
+                detail = "AssistManager 没有 showDisclosure()，跳过系统隐私声明拦截",
+            )
+        } else {
+            hooks.intercept(
+                id = "systemui.assist-disclosure",
+                executable = showDisclosureMethod,
+                description = "AssistManager.showDisclosure",
+            ) { chain ->
+                // 目标为 Eta 时唤醒反馈由 Eta 入口与浮窗负责，系统隐私声明横幅只会盖在 Eta 界面上。
+                if (Prefs.powerAssistantTarget() == PowerAssistantTarget.ETA) {
+                    null
+                } else {
+                    chain.proceed()
+                }
+            }
+        }
     }
 
     /**
