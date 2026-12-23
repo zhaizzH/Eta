@@ -7,15 +7,32 @@ import io.github.mangi.eta.core.ModuleConfig
 import io.github.mangi.eta.core.ModuleLogger
 
 import android.content.Context
+import android.graphics.Path
+import android.os.Build
 import android.os.Bundle
 import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.config.PowerAssistantTarget
 import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
+import kotlin.math.cos
+import kotlin.math.pow
+import kotlin.math.sin
 
 internal object SystemUiHooks {
     private const val OCR_LONG_PRESS_HAPTIC_EFFECT_ID = 1
+    private const val CORNER_PATH_RENDERER_CLASS =
+        "com.android.systemui.assist.ui.CircularCornerPathRenderer"
+    private const val CORNER_ENUM_CLASS =
+        "com.android.systemui.assist.ui.CornerPathRenderer${'$'}Corner"
+    private const val CORNER_PATH_EXPONENT = 3.2f
+    // 与 EtaAssistantEdgeGlow 保持同一套实测比例：一加 7 Pro 顶部 rx≈0.95R、ry≈0.91R，
+    // 底部 rx≈1.0R、ry≈0.91R，曲线为指数约 3.2 的 superellipse。
+    private const val CORNER_PATH_TOP_RX_SCALE = 0.95f
+    private const val CORNER_PATH_BOTTOM_RX_SCALE = 1.0f
+    private const val CORNER_PATH_RY_SCALE = 0.91f
+    private const val CORNER_PATH_STEPS = 24
+    private const val HALF_PI = (Math.PI / 2.0).toFloat()
 
     @Volatile
     private var systemUiClassLoader: ClassLoader? = null
@@ -39,6 +56,7 @@ internal object SystemUiHooks {
             hookAssistManager(hooks, classLoader)
             hookCommandQueue(hooks, classLoader)
             hookOemAssistantDispatch(hooks, classLoader)
+            hookInvocationLightsCornerPath(hooks, classLoader)
         }
     }
 
@@ -244,6 +262,147 @@ internal object SystemUiHooks {
                 chain.proceed()
             }
         }
+    }
+
+    /**
+     * 系统白色助手边缘光（InvocationLightsView）通过 CircularCornerPathRenderer 绘制四角，
+     * 它用系统 rounded_corner_radius_top/bottom 做正圆弧近似；一加 7 Pro 实际面板是连续圆角
+     * superellipse，白光会在拐角处明显压到屏幕外。这里替换 getCornerPath 的返回值，让系统
+     * 白光与 EtaAssistantEdgeGlow 使用同一套连续圆角曲线；其他 OEM 或方法缺失时走原逻辑。
+     */
+    private fun hookInvocationLightsCornerPath(
+        hooks: HookRegistrar,
+        classLoader: ClassLoader,
+    ) {
+        val id = "systemui.assist-edge-light-corners"
+        val description = "CircularCornerPathRenderer.getCornerPath"
+        if (!isContinuousCornerOem()) return
+        val rendererClass = HookSupport.findClassOrNull(classLoader, CORNER_PATH_RENDERER_CLASS)
+        if (rendererClass == null) {
+            hooks.skipped(
+                id = id,
+                description = description,
+                detail = "未找到类 $CORNER_PATH_RENDERER_CLASS，跳过助手边缘光圆角适配",
+            )
+            return
+        }
+        val cornerClass = HookSupport.findClassOrNull(classLoader, CORNER_ENUM_CLASS)
+        if (cornerClass == null) {
+            hooks.skipped(
+                id = id,
+                description = description,
+                detail = "未找到枚举 $CORNER_ENUM_CLASS，跳过助手边缘光圆角适配",
+            )
+            return
+        }
+        val getCornerPath = HookSupport.findMethod(rendererClass, "getCornerPath", cornerClass)
+        val widthField = HookSupport.findField(rendererClass, "mWidth")
+        val heightField = HookSupport.findField(rendererClass, "mHeight")
+        val topRadiusField = HookSupport.findField(rendererClass, "mCornerRadiusTop")
+        val bottomRadiusField = HookSupport.findField(rendererClass, "mCornerRadiusBottom")
+        if (getCornerPath == null || widthField == null || heightField == null ||
+            topRadiusField == null || bottomRadiusField == null
+        ) {
+            hooks.skipped(
+                id = id,
+                description = description,
+                detail = "CircularCornerPathRenderer 字段或方法缺失，跳过助手边缘光圆角适配",
+            )
+            return
+        }
+        val cacheLock = Any()
+        var cachedGeometry: IntArray? = null
+        var cachedPaths: Map<String, Path> = emptyMap()
+        hooks.intercept(
+            id = id,
+            executable = getCornerPath,
+            description = description,
+        ) { chain ->
+            val renderer = chain.getThisObject() ?: return@intercept chain.proceed()
+            val cornerName = (chain.getArg(0) as? Enum<*>)?.name ?: return@intercept chain.proceed()
+            val geometry = runCatching {
+                intArrayOf(
+                    widthField.getInt(renderer),
+                    heightField.getInt(renderer),
+                    topRadiusField.getInt(renderer),
+                    bottomRadiusField.getInt(renderer),
+                )
+            }.getOrNull() ?: return@intercept chain.proceed()
+            val path = synchronized(cacheLock) {
+                val previous = cachedGeometry
+                if (previous == null || !previous.contentEquals(geometry)) {
+                    cachedPaths = buildInvocationCornerPaths(
+                        width = geometry[0],
+                        height = geometry[1],
+                        cornerRadiusTop = geometry[2],
+                        cornerRadiusBottom = geometry[3],
+                    )
+                    cachedGeometry = geometry.copyOf()
+                }
+                cachedPaths[cornerName]
+            } ?: return@intercept chain.proceed()
+            path
+        }
+    }
+
+    private fun buildInvocationCornerPaths(
+        width: Int,
+        height: Int,
+        cornerRadiusTop: Int,
+        cornerRadiusBottom: Int,
+    ): Map<String, Path> {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val topRx = cornerRadiusTop * CORNER_PATH_TOP_RX_SCALE
+        val topRy = cornerRadiusTop * CORNER_PATH_RY_SCALE
+        val bottomRx = cornerRadiusBottom * CORNER_PATH_BOTTOM_RX_SCALE
+        val bottomRy = cornerRadiusBottom * CORNER_PATH_RY_SCALE
+        return mapOf(
+            "TOP_LEFT" to buildInvocationCornerPath(
+                cx = topRx, cy = topRy, rx = topRx, ry = topRy,
+                sx = -1f, sy = -1f, startT = HALF_PI, endT = 0f,
+            ),
+            "TOP_RIGHT" to buildInvocationCornerPath(
+                cx = w - topRx, cy = topRy, rx = topRx, ry = topRy,
+                sx = 1f, sy = -1f, startT = 0f, endT = HALF_PI,
+            ),
+            "BOTTOM_RIGHT" to buildInvocationCornerPath(
+                cx = w - bottomRx, cy = h - bottomRy, rx = bottomRx, ry = bottomRy,
+                sx = 1f, sy = 1f, startT = HALF_PI, endT = 0f,
+            ),
+            "BOTTOM_LEFT" to buildInvocationCornerPath(
+                cx = bottomRx, cy = h - bottomRy, rx = bottomRx, ry = bottomRy,
+                sx = -1f, sy = 1f, startT = 0f, endT = HALF_PI,
+            ),
+        )
+    }
+
+    private fun buildInvocationCornerPath(
+        cx: Float,
+        cy: Float,
+        rx: Float,
+        ry: Float,
+        sx: Float,
+        sy: Float,
+        startT: Float,
+        endT: Float,
+    ): Path {
+        val path = Path()
+        val power = 2.0 / CORNER_PATH_EXPONENT
+        for (index in 0..CORNER_PATH_STEPS) {
+            val t = startT + (endT - startT) * (index.toFloat() / CORNER_PATH_STEPS)
+            val c = cos(t).coerceAtLeast(0f).toDouble().pow(power).toFloat()
+            val s = sin(t).coerceAtLeast(0f).toDouble().pow(power).toFloat()
+            val x = cx + sx * rx * c
+            val y = cy + sy * ry * s
+            if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        return path
+    }
+
+    private fun isContinuousCornerOem(): Boolean {
+        val brand = "${Build.BRAND} ${Build.MANUFACTURER}".lowercase()
+        return "oneplus" in brand || "oplus" in brand || "oppo" in brand || "realme" in brand
     }
 
     private fun hookOcrLongPress(
