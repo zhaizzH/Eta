@@ -13,7 +13,7 @@ class PrefsDefaultsTest {
         assertEquals(
             mapOf(
                 Prefs.Keys.POWER_KEY_TAKEOVER to false,
-                Prefs.Keys.ASSISTANT_AUTO_CONFIG to false,
+                Prefs.Keys.ASSISTANT_AUTO_CONFIG to true,
                 Prefs.Keys.GESTURE_BAR_CIRCLE_TO_SEARCH to true,
                 Prefs.Keys.DOUBLE_FINGER_CIRCLE_TO_SEARCH to false,
                 Prefs.Keys.AGENT_TERMINAL_TOOLS to true,

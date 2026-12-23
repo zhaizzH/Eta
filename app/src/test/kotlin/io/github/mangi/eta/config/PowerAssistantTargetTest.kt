@@ -29,9 +29,9 @@ class PowerAssistantTargetTest {
     }
 
     @Test
-    fun `missing persisted value preserves legacy OEM behavior`() {
+    fun `missing persisted value defaults to Eta takeover`() {
         assertEquals(
-            PowerAssistantTarget.OEM,
+            PowerAssistantTarget.ETA,
             PowerAssistantTarget.resolve(null, legacyPowerKeyTakeover = false),
         )
     }
@@ -43,7 +43,7 @@ class PowerAssistantTargetTest {
             PowerAssistantTarget.resolve("unknown", legacyPowerKeyTakeover = true),
         )
         assertEquals(
-            PowerAssistantTarget.OEM,
+            PowerAssistantTarget.ETA,
             PowerAssistantTarget.resolve("unknown", legacyPowerKeyTakeover = false),
         )
     }

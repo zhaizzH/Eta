@@ -17,7 +17,8 @@ internal enum class PowerAssistantTarget(
         } ?: if (legacyPowerKeyTakeover) {
             GEMINI
         } else {
-            OEM
+            // 一加 7 Pro / 氢OS 移植版默认由 Eta 接管系统助手，避免手势仍落到小布。
+            ETA
         }
     }
 }

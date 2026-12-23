@@ -55,7 +55,7 @@ internal object Prefs {
         /** 全部布尔开关及其默认值。 */
         val BOOLEAN_DEFAULTS: Map<String, Boolean> = mapOf(
             POWER_KEY_TAKEOVER to false,
-            ASSISTANT_AUTO_CONFIG to false,
+            ASSISTANT_AUTO_CONFIG to true,
             GESTURE_BAR_CIRCLE_TO_SEARCH to true,
             DOUBLE_FINGER_CIRCLE_TO_SEARCH to false,
             AGENT_TERMINAL_TOOLS to true,
