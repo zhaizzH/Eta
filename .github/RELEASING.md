@@ -59,7 +59,7 @@ gh secret set ETA_RELEASE_KEY_PASSWORD --repo zhaizzH/Eta
 2. 更新根目录 `version.properties` 中的 `versionCode` 与 `versionName`：
    - `versionCode` 规则为 `yyyyMMdd` + 两位当日序号（01 起），只能递增；
    - `versionName` 必须保持三段点分数字（部分协议会把版本号作为 `client_version` 上报），
-     在本仓库已发布版本之后递增（当前已发布 `4.0.2`，下一次发版为 `4.0.3`）。
+     在本仓库已发布版本之后递增（当前已发布 `4.0.3`，下一次发版为 `4.0.4`）。
 
 3. 提交版本号改动并推送 `main`：
 
