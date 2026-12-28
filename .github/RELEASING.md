@@ -56,15 +56,16 @@ gh secret set ETA_RELEASE_KEY_PASSWORD --repo zhaizzH/Eta
 
    解决冲突、在真机（一加 7 Pro / Android 10 / 氢OS 10）上验证通过后提交。
 
-2. 递增 `app/build.gradle.kts` 中的 `versionCode` 与 `versionName`：
+2. 更新根目录 `version.properties` 中的 `versionCode` 与 `versionName`：
    - `versionCode` 规则为 `yyyyMMdd` + 两位当日序号（01 起），只能递增；
    - `versionName` 必须保持三段点分数字（部分协议会把版本号作为 `client_version` 上报），
-     在上游版本之后递增：上游 `4.0.2` 之后本分支首发 `4.0.3`，后续依次递增为 `4.0.4`。
+     在本仓库已发布版本之后递增（当前已发布 `4.0.2`，下一次发版为 `4.0.3`）。
 
 3. 提交版本号改动并推送 `main`：
 
    ```bash
-   git commit -am "port(release): 准备发布 4.0.3"
+   git add version.properties
+   git commit -m "port(release): 准备发布 4.0.3"
    git push origin main
    ```
 
@@ -85,10 +86,27 @@ gh secret set ETA_RELEASE_KEY_PASSWORD --repo zhaizzH/Eta
 以下情况会在同一次工作流中生成 Debug APK 和经过签名验证的 Release APK，
 并作为两个可直接下载的 Actions Artifact 保存 14 天：
 
-- 向 `main` 推送提交
+- 向 `main` 推送提交（仅改文档、`LICENSE` 或单独更新 `version.properties` 时不触发）
 - 推送 `v*` 标签
 - 在 GitHub 的 `Actions > Eta Build` 中手动运行
 
-同一工作流会并行执行 Lint 与单元测试。检查失败不影响 APK 上传，但推送标签时不会发布
-Release。非标签构建会在版本名后追加构建元数据 `+<短提交号>`；只有标签构建产出不带
-后缀的正式版本名。
+推送 `v*` 标签时，工作流还会并行执行 Lint 与单元测试。检查失败不影响 APK 上传，但会阻止
+自动发布 Release。
+
+非标签构建会在版本名后追加 SemVer 构建元数据 `+<短提交号>`，例如 `Eta-v4.0.3+a1b2c3d.apk`，
+用于区分同一版本号下的不同构建；只有标签构建产出不带后缀的正式版本名。Actions Artifact
+需要登录才能下载且到期失效，仅供开发测试，面向用户的分发只使用 GitHub Releases。
+
+正式发布前先更新根目录 `version.properties` 中的 `versionCode` 和 `versionName`
+（单独提交该文件不会触发 `main` 分支构建），然后创建与 `versionName` 对应的标签。
+`versionCode` 使用 `yyyyMMdd` 加两位当日序号，只能递增，否则已安装用户无法覆盖升级。
+推送标签时，工作流会校验标签与 `versionName` 一致，不一致时构建失败。例如发布 `4.0.3`：
+
+```bash
+git tag v4.0.3
+git push origin v4.0.3
+```
+
+标签构建完成后，工作流会直接创建并发布附带 `Eta-v4.0.3.apk` 的 Release
+（标题带移植版标识，并标记为 latest），无需人工确认；App 内更新检查即可从
+`releases/latest` 读取到该版本。
