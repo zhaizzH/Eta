@@ -81,4 +81,5 @@
     <string name="capability_workspace_empty_summary">导入文件，或通过终端任务生成文件</string>
     <string name="capability_workspace_file_export">%1$s · 点按导出</string>
     <string name="settings_tools_list">工具列表</string>
+  <string name="capability_workspace_public_restricted">系统已授予存储权限，但旧版存储模式未生效，公共目录仍被隔离</string>
 </resources>

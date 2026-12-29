@@ -1725,4 +1725,6 @@
   <string name="magpie_msg_open_web_failed">無法開啟 Magpie 管理頁</string>
   <string name="magpie_msg_install_failed">安裝失敗：%1$s</string>
   <string name="magpie_err_gateway_not_running">本機 Magpie 閘道未執行，請於 Linux 工具環境 → Magpie 中啟動。</string>
+  <string name="permission_all_files_restricted_summary">系統已授予儲存權限，但舊版儲存模式未生效，公共目錄仍被隔離</string>
+  <string name="terminal_public_storage_stale">公共目錄授權已變化，重新開啟終端工作階段後生效</string>
 </resources>

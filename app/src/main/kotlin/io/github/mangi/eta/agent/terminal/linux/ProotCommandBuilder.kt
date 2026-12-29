@@ -4,6 +4,7 @@ import java.io.File
 import java.nio.file.Files
 import io.github.mangi.eta.agent.terminal.TerminalRuntime
 import io.github.mangi.eta.agent.terminal.shellQuote
+import io.github.mangi.eta.core.PlatformCompat
 
 /** guest 的 root 只是 UID 映射，宿主进程始终保留 App UID。 */
 internal object ProotCommandBuilder {
@@ -37,12 +38,10 @@ internal object ProotCommandBuilder {
         listOf("/dev", "/proc", "/sys").filter { File(it).isDirectory }.forEach { bind(it) }
         bind(workspace, "/workspace")
         bind(tempDirectory.absolutePath, "/dev/shm")
-        if (publicStorageGranted && File("/storage/emulated/0").canRead()) bind("/storage/emulated/0")
-        sharedMounts.filter {
-            SharedFolderMounts.validateName(it.name, emptyList()) == null &&
-                permittedSharedSource(it.sourcePath, publicStorageGranted) &&
-                File(it.sourcePath).isDirectory && File(it.sourcePath).canRead()
-        }.forEach {
+        if (publicStorageGranted && File(PlatformCompat.PUBLIC_STORAGE_ROOT).canRead()) {
+            bind(PlatformCompat.PUBLIC_STORAGE_ROOT)
+        }
+        mountableSharedMounts(sharedMounts, publicStorageGranted).forEach {
             bind(it.sourcePath, "${SharedFolderMounts.LINUX_MOUNTS_ROOT}/${it.name}")
         }
         args += listOf("/usr/bin/env", "-i", "HOME=/root", "USER=root", "LOGNAME=root", "SHELL=$shell", "TERM=$effectiveTermType",
@@ -79,8 +78,24 @@ internal object ProotCommandBuilder {
         return "/bin/sh"
     }
 
+    /**
+     * 本会话实际会挂载的共享源：名称合法、路径未被限制、源目录当前可读。
+     * 公共存储下的源依赖 [publicStorageGranted]，撤销授权后不再挂载但配置保留。
+     */
+    internal fun mountableSharedMounts(
+        sharedMounts: List<SharedFolderMount>,
+        publicStorageGranted: Boolean,
+        sourceAvailable: (String) -> Boolean = { File(it).isDirectory && File(it).canRead() },
+    ): List<SharedFolderMount> = sharedMounts.filter {
+        SharedFolderMounts.validateName(it.name, emptyList()) == null &&
+            permittedSharedSource(it.sourcePath, publicStorageGranted) &&
+            sourceAvailable(it.sourcePath)
+    }
+
     internal fun permittedSharedSource(path: String, publicStorageGranted: Boolean): Boolean {
-        val canonical = File(path).canonicalPath
+        // 路径受限判定用于每次挂载与路径换算；无法解析符号链接时退回词法路径，不让授权判断抛异常。
+        val file = File(path)
+        val canonical = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
         val publicPath = canonical == "/sdcard" || canonical.startsWith("/sdcard/") ||
             canonical == "/storage" || canonical.startsWith("/storage/") ||
             canonical == "/mnt/media_rw" || canonical.startsWith("/mnt/media_rw/") ||
