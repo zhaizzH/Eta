@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.terminal
 
+import io.github.mangi.eta.agent.terminal.linux.ProotCommandBuilder
 import io.github.mangi.eta.agent.terminal.linux.SharedFolderMounts
 
 /*
@@ -18,6 +19,7 @@ private val LINUX_PSEUDO_ROOTS = listOf("/proc", "/sys", "/dev")
 internal fun TerminalExecutionContext.linuxPathOf(androidPath: String): String? {
     val path = SharedFolderMounts.normalizeSourcePath(androidPath) ?: return null
     sharedMounts
+        .filter { ProotCommandBuilder.permittedSharedSource(it.sourcePath, sharedStorageVisible) }
         .mapNotNull { mount -> SharedFolderMounts.normalizeSourcePath(mount.sourcePath)?.let { it to mount.name } }
         .filter { (source, _) -> path.isWithin(source) }
         .maxByOrNull { (source, _) -> source.length }
@@ -47,7 +49,9 @@ internal fun TerminalExecutionContext.androidPathOf(linuxPath: String): String? 
     if (path.isWithin(SharedFolderMounts.LINUX_MOUNTS_ROOT)) {
         val rest = path.removePrefix(SharedFolderMounts.LINUX_MOUNTS_ROOT).removePrefix("/")
         val name = rest.substringBefore('/').takeIf { it.isNotEmpty() } ?: return null
-        val source = sharedMounts.firstOrNull { it.name == name }
+        val source = sharedMounts
+            .filter { ProotCommandBuilder.permittedSharedSource(it.sourcePath, sharedStorageVisible) }
+            .firstOrNull { it.name == name }
             ?.let { SharedFolderMounts.normalizeSourcePath(it.sourcePath) }
             ?: return null
         return source + rest.removePrefix(name)

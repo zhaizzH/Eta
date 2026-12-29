@@ -165,6 +165,16 @@ internal fun UserTerminalScreen(
             modeTarget = if (onOpenConsole != null) TerminalModeTarget.CONSOLE else null,
             onSwitchMode = { onOpenConsole?.invoke() },
         )
+        if (state.publicStorageStale) {
+            Text(
+                text = stringResource(R.string.terminal_public_storage_stale),
+                style = MiuixTheme.textStyles.footnote1,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+        }
         Box(
             modifier = Modifier
                 .weight(1f)

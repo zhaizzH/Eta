@@ -800,6 +800,17 @@ fun AgentAppRoot(
             LaunchedEffect(Unit) {
                 permissionHealth.refreshPermissionHealth()
             }
+            // 公共目录授权与工作区、共享目录共用同一流程，返回后刷新本页状态。
+            val requestPublicStorageAccess = rememberPublicStorageAccessRequest { access ->
+                permissionHealth.refreshPermissionHealth()
+                if (access == io.github.mangi.eta.core.PublicStorageAccess.RESTRICTED) {
+                    Toast.makeText(
+                        context,
+                        R.string.permission_all_files_restricted_summary,
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
+            }
             PermissionHealthScreen(
                 state = permissionHealth.permissionHealthState,
                 onAction = { action ->
@@ -808,22 +819,7 @@ fun AgentAppRoot(
                         is PermissionHealthAction.OpenItemAction -> {
                             when (action.itemId) {
                                 LOCAL_NETWORK_PERMISSION_ITEM_ID -> requestLocalNetworkPermission()
-                                "all_files" -> {
-                                    val opened = startActivityIfAvailable(
-                                        context,
-                                        Intent(
-                                            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                                            Uri.parse("package:${context.packageName}"),
-                                        ),
-                                    )
-                                    if (!opened && !startActivityIfAvailable(
-                                            context,
-                                            Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
-                                        )
-                                    ) {
-                                        openAppDetailsSettings(context)
-                                    }
-                                }
+                                "all_files" -> requestPublicStorageAccess {}
                                 "exact_alarm" -> {
                                     if (!startActivityIfAvailable(
                                             context,
@@ -1833,7 +1829,7 @@ private val CorePermissionAttentionIds = setOf(
     "notifications",
 )
 
-private fun startActivityIfAvailable(context: Context, intent: Intent): Boolean =
+internal fun startActivityIfAvailable(context: Context, intent: Intent): Boolean =
     try {
         context.startActivity(intent)
         true
@@ -1841,7 +1837,7 @@ private fun startActivityIfAvailable(context: Context, intent: Intent): Boolean 
         false
     }
 
-private fun openAppDetailsSettings(context: Context) {
+internal fun openAppDetailsSettings(context: Context) {
     startActivityIfAvailable(
         context,
         Intent(
@@ -1851,7 +1847,7 @@ private fun openAppDetailsSettings(context: Context) {
     )
 }
 
-private fun Context.findActivity(): Activity? {
+internal fun Context.findActivity(): Activity? {
     var current: Context = this
     while (current is ContextWrapper) {
         if (current is Activity) return current

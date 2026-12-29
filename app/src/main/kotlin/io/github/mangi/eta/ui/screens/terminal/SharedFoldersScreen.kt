@@ -42,6 +42,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.core.PlatformCompat
+import io.github.mangi.eta.core.PublicStorageAccess
+import io.github.mangi.eta.ui.app.rememberPublicStorageAccessRequest
 import io.github.mangi.eta.agent.terminal.linux.SharedFolderMount
 import io.github.mangi.eta.agent.terminal.linux.SharedFolderMounts
 import io.github.mangi.eta.agent.terminal.ShellProcessSupervisor
@@ -96,12 +98,12 @@ internal fun SharedFoldersScreen(
     var retainedRemoveTarget by remember { mutableStateOf<SharedFolderMount?>(null) }
     if (removeTarget != null) retainedRemoveTarget = removeTarget
     var notice by remember { mutableStateOf<String?>(null) }
-    val publicAccessLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        if (PlatformCompat.hasAllFilesAccess(context)) {
-            pickerSession += 1
-            showPicker = true
-        } else {
-            notice = context.getString(R.string.capability_workspace_public_denied)
+    // 与权限健康页、工作区共用同一授权流程；授权成功后继续目录选择，取消或拒绝不保留挂载。
+    val requestPublicStorageAccess = rememberPublicStorageAccessRequest { access ->
+        notice = when (access) {
+            PublicStorageAccess.GRANTED -> null
+            PublicStorageAccess.RESTRICTED -> context.getString(R.string.capability_workspace_public_restricted)
+            else -> context.getString(R.string.capability_workspace_public_denied)
         }
     }
 
@@ -118,19 +120,13 @@ internal fun SharedFoldersScreen(
     LaunchedEffect(Unit) { refreshSources(mounts) }
 
     val onAddMountClick: () -> Unit = {
-        if (TerminalRuntime.rootAvailable || PlatformCompat.hasAllFilesAccess(context)) {
+        if (TerminalRuntime.rootAvailable) {
             pickerSession += 1
             showPicker = true
         } else {
-            try {
-                publicAccessLauncher.launch(
-                    Intent(
-                        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                        Uri.parse("package:${context.packageName}"),
-                    ),
-                )
-            } catch (_: android.content.ActivityNotFoundException) {
-                notice = context.getString(R.string.capability_workspace_public_denied)
+            requestPublicStorageAccess {
+                pickerSession += 1
+                showPicker = true
             }
         }
     }

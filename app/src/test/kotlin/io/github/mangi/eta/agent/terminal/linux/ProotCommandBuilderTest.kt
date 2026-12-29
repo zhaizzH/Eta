@@ -45,6 +45,32 @@ class ProotCommandBuilderTest {
         assertTrue(ProotCommandBuilder.permittedSharedSource(temporary.root.path, false))
     }
 
+    @Test fun sharedMountsUnderPublicStorageFollowTheCurrentGrant() {
+        val public = SharedFolderMount(name = "dl", sourcePath = "/storage/emulated/0/Download")
+        val private = SharedFolderMount(name = "app", sourcePath = "/data/data/com.example.app/files")
+        val all = listOf(public, private)
+        val available: (String) -> Boolean = { true }
+
+        // 已授权：公共目录与私有目录都按配置挂载。
+        assertEquals(all, ProotCommandBuilder.mountableSharedMounts(all, true, available))
+        // 未授权或已撤销：公共目录不再挂载，私有目录不受影响。
+        assertEquals(listOf(private), ProotCommandBuilder.mountableSharedMounts(all, false, available))
+        // 源目录不存在或不可读：即使已授权也不挂载。
+        assertEquals(
+            listOf(private),
+            ProotCommandBuilder.mountableSharedMounts(all, true) { it == private.sourcePath },
+        )
+        // 挂载名不合法：不进入挂载列表。
+        assertEquals(
+            emptyList<SharedFolderMount>(),
+            ProotCommandBuilder.mountableSharedMounts(
+                listOf(SharedFolderMount(name = "bad name", sourcePath = "/data/data/com.example.app/files")),
+                true,
+                available,
+            ),
+        )
+    }
+
     @Test fun missingNativeComponentsFailBeforeGuestLaunch() {
         val process = ProcessBuilder("sh", "-c", ProotCommandBuilder.payload("/rootfs", "echo hello", nativeDirectory = null)).start()
         assertEquals(127, process.waitFor())

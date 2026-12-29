@@ -82,4 +82,5 @@
     <string name="capability_workspace_empty_summary">Import files or generate them through terminal tasks</string>
     <string name="capability_workspace_file_export">%1$s · Tap to export</string>
     <string name="settings_tools_list">Tool list</string>
+  <string name="capability_workspace_public_restricted">Storage permission granted, but legacy storage is not in effect. Public directories stay isolated until the system allows legacy storage.</string>
 </resources>
