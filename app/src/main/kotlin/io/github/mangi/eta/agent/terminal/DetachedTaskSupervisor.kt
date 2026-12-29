@@ -52,6 +52,21 @@ internal class DetachedTaskSupervisor(
             File(context.filesDir, "terminal-daemons.json")
     }
 
+    // 缺少 setsid 时，普通守护任务仍能启动，其探测和回收命令也必须能运行。
+    // 只对内部管理脚本启用进程树回退，保留交互命令和 Root 的原有隔离要求。
+    private val userManagementSupervisor by lazy {
+        if (oneShotSupervisor.setsidSupport() == SetsidSupport.MISSING) {
+            ShellProcessSupervisor(
+                allowTreeFallback = true,
+                setsidCommand = oneShotSupervisor.setsidCommand,
+                rootAvailable = rootAvailable,
+            )
+        } else oneShotSupervisor
+    }
+
+    private fun managementSupervisor(identity: String): ShellProcessSupervisor =
+        if (identity == "user") userManagementSupervisor else oneShotSupervisor
+
     /** command/cwd/identity/environment 必须已由调用方归一化。 */
     fun start(
         command: String,
@@ -152,7 +167,7 @@ internal class DetachedTaskSupervisor(
                     "then echo '${task.id} 1'; else echo '${task.id} 0'; fi"
             }
             val result = runOneShotShell(
-                processSupervisor = oneShotSupervisor,
+                processSupervisor = managementSupervisor(identity),
                 identity = identity,
                 command = probeScript,
                 timeoutSeconds = 15,
@@ -190,7 +205,7 @@ internal class DetachedTaskSupervisor(
         if (task.identity == "root" && !rootAvailable()) return DaemonLogsResult(ok = false, code = "ROOT_REQUIRED", message = "Root 授权不可用")
         val limit = maxBytes.coerceIn(1_024, MAX_LOG_READ_BYTES)
         val result = runOneShotShell(
-            processSupervisor = oneShotSupervisor,
+            processSupervisor = managementSupervisor(task.identity),
             identity = task.identity,
             command = "tail -c $limit ${shellQuote(hostDaemonPath(task, task.logPath))} 2>/dev/null",
             timeoutSeconds = 15,
@@ -289,7 +304,7 @@ internal class DetachedTaskSupervisor(
     private fun readCommandExit(task: DetachedTask): Int? {
         val path = hostDaemonPath(task, task.logPath.removeSuffix(".log") + ".exit")
         val result = runOneShotShell(
-            processSupervisor = oneShotSupervisor,
+            processSupervisor = managementSupervisor(task.identity),
             identity = task.identity,
             command = "head -c 32 ${shellQuote(path)} 2>/dev/null",
             timeoutSeconds = 5,
@@ -378,7 +393,7 @@ internal class DetachedTaskSupervisor(
             if (removeFiles) append("rm -f ${shellQuote(hostDaemonPath(task, task.logPath))} ${shellQuote(hostDaemonPath(task, task.logPath.removeSuffix(".log") + ".pid"))} ${shellQuote(hostDaemonPath(task, task.logPath.removeSuffix(".log") + ".exit"))}")
         }
         val result = runOneShotShell(
-            processSupervisor = oneShotSupervisor,
+            processSupervisor = managementSupervisor(task.identity),
             identity = task.identity,
             command = stopScript,
             timeoutSeconds = 10,
@@ -404,7 +419,7 @@ internal class DetachedTaskSupervisor(
             for eta_owned in ${'$'}(eta_owned_pids $proof); do kill -9 "${'$'}eta_owned" 2>/dev/null; done
         """.trimIndent()
         return runOneShotShell(
-            processSupervisor = oneShotSupervisor,
+            processSupervisor = userManagementSupervisor,
             identity = "user",
             command = script,
             timeoutSeconds = 10,
@@ -480,7 +495,7 @@ internal class DetachedTaskSupervisor(
             done
             eta_queue=${'$'}eta_next
           done
-          printf '%s\n' "${'$'}eta_found}"
+          printf '%s\n' "${'$'}eta_found"
         }
     """.trimIndent()
 
@@ -606,7 +621,7 @@ internal class DetachedTaskSupervisor(
             try {
                 while (!stopped.get()) {
                     val result = runOneShotShell(
-                        processSupervisor = oneShotSupervisor, identity = "user",
+                        processSupervisor = userManagementSupervisor, identity = "user",
                         command = aliveCheckFunction() + "\nif eta_alive ${task.pid} ${shellQuote(ownerProof(task))}; then echo alive; else echo exited; fi",
                         timeoutSeconds = 5,
                     )
@@ -695,7 +710,7 @@ internal class DetachedTaskSupervisor(
                     shellQuote(hostDaemonPath(it.task, it.task.logPath.removeSuffix(".log") + ".exit"))
             }
             runOneShotShell(
-                processSupervisor = oneShotSupervisor,
+                processSupervisor = managementSupervisor(identity),
                 identity = identity,
                 command = removeScript,
                 timeoutSeconds = 10,
