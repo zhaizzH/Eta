@@ -33,6 +33,33 @@ class ShellProcessSupervisorTest {
     }
 
     @Test
+    fun setsidSupportDistinguishesWaitFlagCompatibility() {
+        assertEquals(
+            SetsidSupport.MISSING,
+            ShellProcessSupervisor(setsidCommand = "eta-test-missing-setsid-probe").setsidSupport(),
+        )
+        assertEquals(
+            SetsidSupport.NO_WAIT_FLAG,
+            ShellProcessSupervisor(setsidCommand = fakeCommand("setsid-no-wait") {
+                "if [ \"\$1\" = \"-w\" ]; then echo 'Unknown option w' >&2; exit 1; fi\nexit 1"
+            }).setsidSupport(),
+        )
+        assertEquals(
+            SetsidSupport.READY,
+            ShellProcessSupervisor(setsidCommand = fakeCommand("setsid-ready") {
+                "if [ \"\$1\" = \"-w\" ] && [ \"\$2\" = \"true\" ]; then exit 0; fi\nexit 1"
+            }).setsidSupport(),
+        )
+    }
+
+    private fun fakeCommand(name: String, body: () -> String): String {
+        val file = File(temporary.root, name)
+        file.writeText("#!/bin/sh\n${body()}\n")
+        file.setExecutable(true)
+        return file.absolutePath
+    }
+
+    @Test
     fun rootAndroidPayloadUsesDiscoveredBusyBoxWithoutChangingUserShell() {
         val supervisor = ShellProcessSupervisor()
 

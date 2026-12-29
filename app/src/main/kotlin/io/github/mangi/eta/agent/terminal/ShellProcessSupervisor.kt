@@ -21,11 +21,12 @@ import io.github.mangi.eta.agent.terminal.linux.SharedFolderMounts
  * 并区分“命令不存在”（遵循 allowTreeFallback 的失败关闭语义）与“命令存在但不支持 -w”
  * （Android 10 走无独立会话的回退路径）。
  */
-private enum class SetsidSupport { MISSING, NO_WAIT_FLAG, READY }
+internal enum class SetsidSupport { MISSING, NO_WAIT_FLAG, READY }
 
 private val setsidSupportCache = java.util.concurrent.ConcurrentHashMap<String, SetsidSupport>()
 
-private fun setsidSupport(command: String): SetsidSupport = setsidSupportCache.getOrPut(command) {
+/** 按命令名探测一次并缓存：守护任务与终端会话共用同一结论，不拿真实业务命令试启。 */
+internal fun setsidSupport(command: String): SetsidSupport = setsidSupportCache.getOrPut(command) {
     val probe = try {
         ProcessBuilder(command, "-w", "true").redirectErrorStream(true).start()
     } catch (_: IOException) {
@@ -50,7 +51,7 @@ private fun logWarn(key: String, message: () -> String) {
 
 internal class ShellProcessSupervisor(
     private val allowTreeFallback: Boolean = !isAndroidRuntime(),
-    private val setsidCommand: String = "setsid",
+    internal val setsidCommand: String = "setsid",
     private val rootAvailable: () -> Boolean = { TerminalRuntime.rootAvailable },
     private val ptyExecutable: () -> File? = { TerminalRuntime.nativeExecutable(PTY_EXECUTABLE) },
 ) {
@@ -74,6 +75,9 @@ internal class ShellProcessSupervisor(
     @Volatile
     var isClosing: Boolean = false
         private set
+
+    /** 复用同一份探测缓存，供守护任务宿主决定是否给 setsid 带上等待参数。 */
+    internal fun setsidSupport(): SetsidSupport = setsidSupport(setsidCommand)
 
     /**
      * ProcessBuilder.start() 必须在锁外执行；启动完成后再以短临界区完成接纳或拒绝。
