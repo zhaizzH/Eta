@@ -1766,6 +1766,7 @@
   <string name="magpie_status_running">运行中 · 127.0.0.1:3425</string>
   <string name="magpie_status_running_external">检测到外部 Magpie 正在 127.0.0.1:3425 运行</string>
   <string name="magpie_status_starting">正在启动网关…</string>
+  <string name="magpie_status_not_ready">已启动 · 网关尚未就绪</string>
   <string name="magpie_status_stopped">已安装 · 随时可启动</string>
   <string name="magpie_status_not_installed">尚未安装。将下载官方 Linux ARM64 静态二进制（约 110 MB）至当前 Linux 环境。</string>
   <string name="magpie_status_env_required">请先安装 Linux 基础环境与基础工具，再在本机运行 Magpie。</string>
@@ -1824,6 +1825,8 @@
   <string name="magpie_msg_check_update_failed">检查 Magpie 更新失败</string>
   <string name="magpie_msg_start_failed">启动本机 Magpie 网关失败</string>
   <string name="magpie_msg_start_exited_early">Magpie 启动后提前退出，请查看运行日志排查原因。</string>
+  <string name="magpie_msg_start_not_ready">Magpie 已启动，但网关尚未响应。请查看运行日志，或停止后重新启动。</string>
+  <string name="magpie_msg_start_launcher_failed">无法启动 Magpie 进程。请重试；若持续失败，请检查 Linux 环境是否可用。</string>
   <string name="magpie_msg_stop_failed">停止本机 Magpie 网关失败</string>
   <string name="magpie_msg_open_web_failed">无法打开 Magpie 管理页</string>
   <string name="magpie_msg_install_failed">安装失败：%1$s</string>

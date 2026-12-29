@@ -211,7 +211,11 @@ internal fun LocalMagpieScreen(
                     MagpieActionResult.Success -> context.getString(R.string.magpie_msg_started)
                     is MagpieActionResult.Failed -> when (result.code) {
                         "EXITED_EARLY" -> context.getString(R.string.magpie_msg_start_exited_early)
+                        MagpieGatewayHost.START_NOT_READY ->
+                            context.getString(R.string.magpie_msg_start_not_ready)
                         "BACKGROUND_START_NOT_ALLOWED" -> context.getString(R.string.capability_background_failed)
+                        "PROCESS_START_FAILED", "DAEMON_START_FAILED" ->
+                            context.getString(R.string.magpie_msg_start_launcher_failed)
                         else -> result.message?.takeIf { it.isNotBlank() }
                             ?: context.getString(R.string.magpie_msg_start_failed)
                     }
@@ -332,6 +336,7 @@ internal fun LocalMagpieScreen(
             installProgress?.summary(context) ?: stringResource(R.string.magpie_action_installing)
         busy == MagpieBusyAction.STARTING || snapshot.runState == MagpieRunState.STARTING ->
             stringResource(R.string.magpie_status_starting)
+        isManagedRunning && !snapshot.gatewayReachable -> stringResource(R.string.magpie_status_not_ready)
         isManagedRunning -> stringResource(R.string.magpie_status_running)
         isExternal -> stringResource(R.string.magpie_status_running_external)
         snapshot.requiresRoot -> stringResource(R.string.capability_linux_root_lost)

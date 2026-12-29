@@ -61,10 +61,32 @@ internal data class MagpieHostSnapshot(
     val runningDistribution: LinuxDistribution? = null,
     val runningBackend: LinuxExecutionBackend? = null,
     val gatewayReachable: Boolean = false,
+    val webUiReachable: Boolean = false,
     val providerLinked: Boolean = false,
     val providerEnabled: Boolean = false,
     val providerModelCount: Int = 0,
 )
+
+/** 点击启动时的前置判定：托管实例与外部实例都不重复启动，未就绪如实回报而不报成功。 */
+internal enum class MagpieStartDecision {
+    START,
+    ALREADY_RUNNING,
+    ALREADY_NOT_READY,
+    EXTERNAL_RUNNING,
+    ROOT_REQUIRED,
+    ENVIRONMENT_NOT_READY,
+    NOT_INSTALLED,
+}
+
+internal fun magpieStartDecision(snapshot: MagpieHostSnapshot): MagpieStartDecision = when {
+    snapshot.runState == MagpieRunState.RUNNING_MANAGED && snapshot.gatewayReachable -> MagpieStartDecision.ALREADY_RUNNING
+    snapshot.runState == MagpieRunState.RUNNING_MANAGED -> MagpieStartDecision.ALREADY_NOT_READY
+    snapshot.runState == MagpieRunState.RUNNING_EXTERNAL -> MagpieStartDecision.EXTERNAL_RUNNING
+    snapshot.requiresRoot -> MagpieStartDecision.ROOT_REQUIRED
+    !snapshot.environmentReady -> MagpieStartDecision.ENVIRONMENT_NOT_READY
+    !snapshot.installed -> MagpieStartDecision.NOT_INSTALLED
+    else -> MagpieStartDecision.START
+}
 
 internal sealed interface MagpieActionResult {
     data object Success : MagpieActionResult
@@ -88,6 +110,7 @@ internal object MagpieGatewayHost {
     const val GATEWAY_MODELS_URL = "$GATEWAY_BASE_URL/models"
     const val WEB_UI_BASE_URL = "http://${MagpieInstaller.GATEWAY_HOST}:${MagpieInstaller.WEB_PORT}"
     const val DAEMON_DESCRIPTION = "magpie_gateway"
+    const val START_NOT_READY = "NOT_READY"
 
     private const val LOCAL_API_KEY = "magpie"
     private const val WEB_KEY_BYTES = 24
@@ -134,6 +157,8 @@ internal object MagpieGatewayHost {
         }
         val runningDistribution = managed?.environment?.let(::distributionOf)
         val provider = runCatching { ProviderRepository.providerById(LOCAL_PROVIDER_ID) }.getOrNull()
+        // 管理页与网关模型列表分开探测：一个端口可达不代表另一个也能打开。
+        val webReachable = runState != MagpieRunState.STOPPED && probeWebUiReachable()
 
         MagpieHostSnapshot(
             distribution = distribution,
@@ -147,6 +172,7 @@ internal object MagpieGatewayHost {
             runningDistribution = runningDistribution,
             runningBackend = managed?.backend,
             gatewayReachable = reachable,
+            webUiReachable = webReachable,
             providerLinked = provider != null,
             providerEnabled = provider?.isEnabled == true,
             providerModelCount = provider?.models?.size ?: 0,
@@ -157,19 +183,19 @@ internal object MagpieGatewayHost {
         withContext(Dispatchers.IO) {
             val app = context.applicationContext
             val current = refresh(app)
-            if (current.runState == MagpieRunState.RUNNING_MANAGED ||
-                current.runState == MagpieRunState.RUNNING_EXTERNAL
-            ) {
-                return@withContext MagpieActionResult.Success
-            }
-            if (current.requiresRoot) {
-                return@withContext MagpieActionResult.Failed("ROOT_REQUIRED")
-            }
-            if (!current.environmentReady) {
-                return@withContext MagpieActionResult.Failed("ENVIRONMENT_NOT_READY")
-            }
-            if (!current.installed) {
-                return@withContext MagpieActionResult.Failed("NOT_INSTALLED")
+            when (magpieStartDecision(current)) {
+                // 已有托管实例绝不重复启动；网关还没就绪就如实回报，界面保留停止入口。
+                MagpieStartDecision.ALREADY_NOT_READY -> {
+                    AndroidAgentLogger.warn("Magpie host action=start outcome=already_running_not_ready")
+                    return@withContext MagpieActionResult.Failed(START_NOT_READY)
+                }
+                MagpieStartDecision.ALREADY_RUNNING -> return@withContext MagpieActionResult.Success
+                MagpieStartDecision.EXTERNAL_RUNNING -> return@withContext MagpieActionResult.Success
+                MagpieStartDecision.ROOT_REQUIRED -> return@withContext MagpieActionResult.Failed("ROOT_REQUIRED")
+                MagpieStartDecision.ENVIRONMENT_NOT_READY ->
+                    return@withContext MagpieActionResult.Failed("ENVIRONMENT_NOT_READY")
+                MagpieStartDecision.NOT_INSTALLED -> return@withContext MagpieActionResult.Failed("NOT_INSTALLED")
+                MagpieStartDecision.START -> Unit
             }
             val identity = if (current.backend == LinuxExecutionBackend.PROOT) "user" else "root"
             if (ensureWebKey(app, current.backend) == null) {
@@ -193,7 +219,7 @@ internal object MagpieGatewayHost {
                 }
             }
 
-            // 等待网关端口就绪或提前退出，避免 UI 立即打开 Web 页出现连接拒绝。
+            // 就绪以网关模型列表探测成功为准；探测耗尽但进程仍在时只能报未就绪，不能报成功。
             repeat(STARTUP_PROBE_ATTEMPTS) {
                 if (probeGatewayReachable()) {
                     AndroidAgentLogger.info(
@@ -210,8 +236,11 @@ internal object MagpieGatewayHost {
                 }
                 delay(STARTUP_PROBE_INTERVAL_MS)
             }
+            AndroidAgentLogger.warn(
+                "Magpie host action=start outcome=not_ready distribution=${current.distribution.wireName} backend=${current.backend.wireName}",
+            )
             refresh(app)
-            MagpieActionResult.Success
+            MagpieActionResult.Failed(START_NOT_READY)
         }
     }
 
@@ -335,6 +364,17 @@ internal object MagpieGatewayHost {
         probeClient.newCall(request).execute().use { response ->
             response.isSuccessful
         }
+    } catch (_: Throwable) {
+        false
+    }
+
+    /** 管理页可达性单独探测：只要端口有 HTTP 响应即视为可打开，且请求不带访问密钥。 */
+    private fun probeWebUiReachable(): Boolean = try {
+        val request = Request.Builder()
+            .url("$WEB_UI_BASE_URL/")
+            .get()
+            .build()
+        probeClient.newCall(request).execute().use { true }
     } catch (_: Throwable) {
         false
     }
