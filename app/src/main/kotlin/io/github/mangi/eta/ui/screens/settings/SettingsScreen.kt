@@ -7,6 +7,9 @@ import android.content.SharedPreferences
 import android.net.Uri
 import android.provider.Settings
 import android.widget.Toast
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -18,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -44,6 +48,8 @@ import io.github.mangi.eta.data.repository.ProviderRepository
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import io.github.mangi.eta.data.update.AppLatestRelease
 import io.github.mangi.eta.data.update.AppUpdateChecker
+import io.github.mangi.eta.data.update.AppUpdateFailure
+import io.github.mangi.eta.data.update.AppUpdateResult
 import io.github.mangi.eta.ui.state.EnhancementSettingsHistory
 import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.LanguagePreference
@@ -51,6 +57,9 @@ import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.model.AgentModelPickerProjector
 import io.github.mangi.eta.ui.navigation.AppRoute
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -59,6 +68,8 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.glass.GlassDialogButton
+import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
@@ -135,26 +146,37 @@ private fun SettingsPageContent(
     var availableUpdate by remember { mutableStateOf<AppLatestRelease?>(null) }
     var retainedUpdate by remember { mutableStateOf<AppLatestRelease?>(null) }
     if (availableUpdate != null) retainedUpdate = availableUpdate
+    var updateFailure by remember { mutableStateOf<AppUpdateResult.Failed?>(null) }
+    var retainedFailure by remember { mutableStateOf<AppUpdateResult.Failed?>(null) }
+    if (updateFailure != null) retainedFailure = updateFailure
     val checkForUpdate: () -> Unit = {
         if (!checkingUpdate) {
             checkingUpdate = true
             coroutineScope.launch {
-                val release = runCatching {
-                    withContext(Dispatchers.IO) { AppUpdateChecker.fetchLatest() }
-                }.getOrNull()
-                checkingUpdate = false
-                when {
-                    release == null -> Toast.makeText(
-                        context.applicationContext,
-                        context.getString(R.string.ui_update_check_failed),
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                    AppUpdateChecker.isNewer(release.version, appVersionName) -> availableUpdate = release
-                    else -> Toast.makeText(
-                        context.applicationContext,
-                        context.getString(R.string.ui_update_already_latest),
-                        Toast.LENGTH_SHORT,
-                    ).show()
+                // 检查器已把所有预期失败归类为结果；这里只兜住未预期异常，保持重试入口可用。
+                val result = withContext(Dispatchers.IO) {
+                    runCatching { AppUpdateChecker.check(appVersionName) }
+                        .getOrElse { AppUpdateResult.Failed(AppUpdateFailure.NETWORK) }
+                }
+                when (result) {
+                    // 已有检查在跑，保持加载态由先发起的检查收尾。
+                    AppUpdateResult.CheckInProgress -> Unit
+                    is AppUpdateResult.UpdateAvailable -> {
+                        checkingUpdate = false
+                        availableUpdate = result.release
+                    }
+                    is AppUpdateResult.UpToDate -> {
+                        checkingUpdate = false
+                        Toast.makeText(
+                            context.applicationContext,
+                            context.getString(R.string.ui_update_already_latest),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                    is AppUpdateResult.Failed -> {
+                        checkingUpdate = false
+                        updateFailure = result
+                    }
                 }
             }
         }
@@ -450,6 +472,45 @@ private fun SettingsPageContent(
                         if (target != null) openUrl(target.url)
                     },
                 )
+            }
+            val activeFailure = updateFailure ?: retainedFailure
+            GlassDialog(
+                show = updateFailure != null,
+                backdrop = currentGlassOverlayBackdrop(),
+                title = stringResource(R.string.ui_update_check_failed),
+                summary = activeFailure?.let { appUpdateFailureSummary(it) },
+                onDismissRequest = { updateFailure = null },
+                onDismissFinished = { if (updateFailure == null) retainedFailure = null },
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    GlassDialogButton(
+                        onClick = {
+                            updateFailure = null
+                            openUrl(AppUpdateChecker.RELEASE_PAGE_URL)
+                        },
+                        role = GlassDialogButtonRole.Normal,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.update_check_open_release_page),
+                            style = MiuixTheme.textStyles.button,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    DialogActions(
+                        confirmText = stringResource(R.string.action_retry),
+                        confirmEnabled = activeFailure != null,
+                        onCancel = { updateFailure = null },
+                        onConfirm = {
+                            updateFailure = null
+                            checkForUpdate()
+                        },
+                    )
+                }
             }
         },
     ) {
@@ -778,6 +839,44 @@ private fun SettingsPageContent(
         }
     }
 }
+
+/** 把更新检查失败结果拼成可理解的原因，含网页回退失败原因与动态配额重置时间。 */
+@Composable
+private fun appUpdateFailureSummary(failure: AppUpdateResult.Failed): String {
+    val primary = appUpdateFailureReasonText(failure.failure, failure.httpCode)
+    val fallbackFailure = failure.fallbackFailure
+    val fallback = if (fallbackFailure != null) {
+        "\n" + stringResource(
+            R.string.update_check_fallback_failed,
+            appUpdateFailureReasonText(fallbackFailure, failure.fallbackHttpCode),
+        )
+    } else {
+        ""
+    }
+    val resetAtMillis = failure.resetAtMillis
+    val reset = if (resetAtMillis != null) {
+        "\n" + stringResource(R.string.update_check_rate_limit_reset, formatUpdateResetTime(resetAtMillis))
+    } else {
+        ""
+    }
+    return primary + fallback + reset
+}
+
+@Composable
+private fun appUpdateFailureReasonText(failure: AppUpdateFailure, httpCode: Int?): String = when (failure) {
+    AppUpdateFailure.RATE_LIMITED -> stringResource(R.string.update_check_failed_rate_limited)
+    AppUpdateFailure.NETWORK -> stringResource(R.string.update_check_failed_network)
+    AppUpdateFailure.HTTP_ERROR -> httpCode
+        ?.let { stringResource(R.string.update_check_failed_http, it) }
+        ?: stringResource(R.string.ui_update_check_failed)
+    AppUpdateFailure.INVALID_RESPONSE -> stringResource(R.string.update_check_failed_invalid_response)
+    AppUpdateFailure.UNTRUSTED_SOURCE -> stringResource(R.string.update_check_failed_untrusted_source)
+}
+
+private fun formatUpdateResetTime(millis: Long): String =
+    Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).format(UPDATE_RESET_TIME_FORMAT)
+
+private val UPDATE_RESET_TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
 
 @Composable
 private fun SwitchPref(

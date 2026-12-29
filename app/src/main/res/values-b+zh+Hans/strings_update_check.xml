@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<resources>
+    <!-- AppUpdateChecker：设置页更新检查失败原因与重试入口 -->
+    <string name="update_check_failed_rate_limited">GitHub 接口配额受限，无法确认最新版本</string>
+    <string name="update_check_failed_network">网络不可用，无法检查更新</string>
+    <string name="update_check_failed_http">GitHub 返回异常响应（HTTP %1$d）</string>
+    <string name="update_check_failed_invalid_response">无法从 GitHub 响应中读取版本</string>
+    <string name="update_check_failed_untrusted_source">发行链接未通过可信来源校验</string>
+    <string name="update_check_fallback_failed">发行页回退：%1$s</string>
+    <string name="update_check_rate_limit_reset">配额约在 %1$s 重置</string>
+    <string name="update_check_open_release_page">打开发行页</string>
+</resources>

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<resources>
+    <!-- AppUpdateChecker：设置页更新检查失败原因与重试入口 -->
+    <string name="update_check_failed_rate_limited">GitHub API quota reached, so the latest version could not be confirmed</string>
+    <string name="update_check_failed_network">Network unavailable, so updates could not be checked</string>
+    <string name="update_check_failed_http">GitHub returned an unexpected response (HTTP %1$d)</string>
+    <string name="update_check_failed_invalid_response">Could not read a version from the GitHub response</string>
+    <string name="update_check_failed_untrusted_source">The release link failed the trusted source check</string>
+    <string name="update_check_fallback_failed">Release page fallback: %1$s</string>
+    <string name="update_check_rate_limit_reset">Quota resets around %1$s</string>
+    <string name="update_check_open_release_page">Open release page</string>
+</resources>
