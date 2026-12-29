@@ -66,6 +66,7 @@ private fun buildPermissionHealthState(context: Context): PermissionHealthUiStat
         PlatformCompat.canScheduleExactAlarms(context.getSystemService(AlarmManager::class.java))
     }.getOrDefault(false)
     val allFilesEnabled = PlatformCompat.hasAllFilesAccess(context)
+    val publicStorageRestricted = PlatformCompat.publicStorageRestricted(context)
     val microphoneEnabled = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     val locationAccess = DeviceLocationProvider.accessState(context)
     val notificationHistoryEnabled = io.github.mangi.eta.agent.device.AgentNotificationHistoryService.isEnabled(context)
@@ -116,7 +117,14 @@ private fun buildPermissionHealthState(context: Context): PermissionHealthUiStat
             PermissionHealthItemUi(
                 id = "all_files",
                 title = context.getString(R.string.permission_all_files_title),
-                summary = context.getString(R.string.permission_all_files_summary),
+                // 已给权限但系统仍隔离公共目录时说明具体原因，避免循环申请。
+                summary = context.getString(
+                    if (publicStorageRestricted) {
+                        R.string.permission_all_files_restricted_summary
+                    } else {
+                        R.string.permission_all_files_summary
+                    },
+                ),
                 status = if (allFilesEnabled) PermissionStatusUi.Available else PermissionStatusUi.Missing,
                 primaryActionLabel = if (allFilesEnabled) null else context.getString(R.string.state_ui_to_authorize_762ec4),
                 group = PermissionGroupUi.Data,

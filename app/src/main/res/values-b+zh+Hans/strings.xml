@@ -1831,4 +1831,6 @@
   <string name="magpie_msg_open_web_failed">无法打开 Magpie 管理页</string>
   <string name="magpie_msg_install_failed">安装失败：%1$s</string>
   <string name="magpie_err_gateway_not_running">本机 Magpie 网关未运行，请在 Linux 工具环境 → Magpie 中启动。</string>
+  <string name="permission_all_files_restricted_summary">系统已授予存储权限，但旧版存储模式未生效，公共目录仍被隔离</string>
+  <string name="terminal_public_storage_stale">公共目录授权已变化，重新打开终端会话后生效</string>
 </resources>

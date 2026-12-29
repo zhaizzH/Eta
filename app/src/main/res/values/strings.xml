@@ -1855,4 +1855,6 @@
   <string name="magpie_msg_open_web_failed">Could not open Magpie Web UI</string>
   <string name="magpie_msg_install_failed">Installation failed at stage: %1$s</string>
   <string name="magpie_err_gateway_not_running">Local Magpie gateway is not running. Start it in Linux environment → Magpie.</string>
+  <string name="permission_all_files_restricted_summary">Storage permission granted, but legacy storage is not in effect, so public directories stay isolated</string>
+  <string name="terminal_public_storage_stale">Public directory access changed. Reopen the terminal sessions to apply the new mounts.</string>
 </resources>
