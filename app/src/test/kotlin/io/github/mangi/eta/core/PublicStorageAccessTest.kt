@@ -15,6 +15,7 @@ class PublicStorageAccessTest {
         publicStorageReadable: Boolean = true,
         allFilesManager: Boolean = false,
         canRequestAgain: Boolean = true,
+        publicStorageWritable: Boolean = publicStorageReadable,
     ): PublicStorageAccess = resolvePublicStorageAccess(
         sdkInt = sdkInt,
         runtimeGranted = runtimeGranted,
@@ -22,6 +23,7 @@ class PublicStorageAccessTest {
         publicStorageReadable = publicStorageReadable,
         allFilesManager = allFilesManager,
         canRequestAgain = canRequestAgain,
+        publicStorageWritable = publicStorageWritable,
     )
 
     @Test
@@ -58,6 +60,40 @@ class PublicStorageAccessTest {
         assertEquals(
             PublicStorageAccess.RESTRICTED,
             access(sdkInt = 29, runtimeGranted = true, legacyStorageActive = true, publicStorageReadable = false),
+        )
+    }
+
+    @Test
+    fun android10RequiresPublicStorageToBeBothReadableAndWritable() {
+        assertEquals(
+            PublicStorageAccess.RESTRICTED,
+            access(
+                sdkInt = 29,
+                runtimeGranted = true,
+                legacyStorageActive = true,
+                publicStorageReadable = true,
+                publicStorageWritable = false,
+            ),
+        )
+        assertEquals(
+            PublicStorageAccess.RESTRICTED,
+            access(
+                sdkInt = 29,
+                runtimeGranted = true,
+                legacyStorageActive = true,
+                publicStorageReadable = false,
+                publicStorageWritable = true,
+            ),
+        )
+        assertEquals(
+            PublicStorageAccess.GRANTED,
+            access(
+                sdkInt = 29,
+                runtimeGranted = true,
+                legacyStorageActive = true,
+                publicStorageReadable = true,
+                publicStorageWritable = true,
+            ),
         )
     }
 

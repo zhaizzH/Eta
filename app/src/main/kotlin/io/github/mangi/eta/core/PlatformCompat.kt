@@ -50,6 +50,7 @@ internal fun resolvePublicStorageAccess(
     publicStorageReadable: Boolean,
     allFilesManager: Boolean,
     canRequestAgain: Boolean,
+    publicStorageWritable: Boolean = publicStorageReadable,
 ): PublicStorageAccess {
     if (sdkInt >= Build.VERSION_CODES.R) {
         return if (allFilesManager) PublicStorageAccess.GRANTED else PublicStorageAccess.ALL_FILES_SETTINGS
@@ -57,7 +58,7 @@ internal fun resolvePublicStorageAccess(
     return when {
         !runtimeGranted && canRequestAgain -> PublicStorageAccess.RUNTIME_REQUEST
         !runtimeGranted -> PublicStorageAccess.APP_DETAILS
-        !legacyStorageActive || !publicStorageReadable -> PublicStorageAccess.RESTRICTED
+        !legacyStorageActive || !publicStorageReadable || !publicStorageWritable -> PublicStorageAccess.RESTRICTED
         else -> PublicStorageAccess.GRANTED
     }
 }
@@ -119,7 +120,7 @@ object PlatformCompat {
         val runtimeGranted = LEGACY_STORAGE_PERMISSIONS.all { permission ->
             context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
         }
-        // 没给权限时结论已经确定，不再探测旧版存储模式与目录可读性，省掉一次页面上的磁盘判断。
+        // 没给权限时结论已经确定，不再探测旧版存储模式与目录可读写性，省掉一次页面上的磁盘判断。
         return resolvePublicStorageAccess(
             sdkInt = Build.VERSION.SDK_INT,
             runtimeGranted = runtimeGranted,
@@ -127,6 +128,7 @@ object PlatformCompat {
             publicStorageReadable = !runtimeGranted || publicStorageReadable(),
             allFilesManager = false,
             canRequestAgain = canRequestAgain,
+            publicStorageWritable = !runtimeGranted || publicStorageWritable(),
         )
     }
 
@@ -140,6 +142,10 @@ object PlatformCompat {
 
     /** 公共目录当前是否真的可读；隔离存储下该路径返回不可读。 */
     private fun publicStorageReadable(): Boolean = runCatching { File(PUBLIC_STORAGE_ROOT).canRead() }
+        .getOrDefault(false)
+
+    /** 公共目录当前是否真的可写；仅有读权限时仍不能当作可分享目录挂载。 */
+    private fun publicStorageWritable(): Boolean = runCatching { File(PUBLIC_STORAGE_ROOT).canWrite() }
         .getOrDefault(false)
 
     /** API 30 起存在"所有文件访问"特殊授权，更低版本没有该接口。 */
