@@ -271,14 +271,11 @@ class DetachedTaskSupervisorTest {
         return false
     }
 
-    /**
-     * Android 10 的 app_process 没有 ProcessHandle，测试统一用 `kill -0` 判断存活：
-     * 它与设备上停止逻辑使用的信号语义一致，也覆盖了僵尸进程之外的“已退出”。
-     */
     private fun processAlive(pid: Long): Boolean {
         if (pid <= 1) return false
+        // Android 10 的 toybox kill 不识别信号 0，需使用与宿主启动器一致的 shell 内建命令。
         return runCatching {
-            val process = ProcessBuilder("kill", "-0", pid.toString()).redirectErrorStream(true).start()
+            val process = ProcessBuilder("sh", "-c", "kill -0 $pid").redirectErrorStream(true).start()
             process.inputStream.use { it.readBytes() }
             process.waitFor(5, java.util.concurrent.TimeUnit.SECONDS) && process.exitValue() == 0
         }.getOrDefault(false)
