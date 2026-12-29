@@ -48,6 +48,7 @@ import io.github.mangi.eta.agent.magpie.MagpieInstallStage
 import io.github.mangi.eta.agent.magpie.MagpieInstaller
 import io.github.mangi.eta.agent.magpie.MagpieReleaseResolver
 import io.github.mangi.eta.agent.magpie.MagpieRunState
+import io.github.mangi.eta.agent.magpie.magpieWebUiAvailable
 import io.github.mangi.eta.agent.terminal.LinuxExecutionBackend
 import io.github.mangi.eta.ui.app.launchForegroundExecution
 import io.github.mangi.eta.ui.app.rememberExecutionNotificationRequest
@@ -211,7 +212,11 @@ internal fun LocalMagpieScreen(
                     MagpieActionResult.Success -> context.getString(R.string.magpie_msg_started)
                     is MagpieActionResult.Failed -> when (result.code) {
                         "EXITED_EARLY" -> context.getString(R.string.magpie_msg_start_exited_early)
+                        MagpieGatewayHost.START_NOT_READY ->
+                            context.getString(R.string.magpie_msg_start_not_ready)
                         "BACKGROUND_START_NOT_ALLOWED" -> context.getString(R.string.capability_background_failed)
+                        "PROCESS_START_FAILED", "DAEMON_START_FAILED" ->
+                            context.getString(R.string.magpie_msg_start_launcher_failed)
                         else -> result.message?.takeIf { it.isNotBlank() }
                             ?: context.getString(R.string.magpie_msg_start_failed)
                     }
@@ -332,6 +337,7 @@ internal fun LocalMagpieScreen(
             installProgress?.summary(context) ?: stringResource(R.string.magpie_action_installing)
         busy == MagpieBusyAction.STARTING || snapshot.runState == MagpieRunState.STARTING ->
             stringResource(R.string.magpie_status_starting)
+        isManagedRunning && !snapshot.gatewayReachable -> stringResource(R.string.magpie_status_not_ready)
         isManagedRunning -> stringResource(R.string.magpie_status_running)
         isExternal -> stringResource(R.string.magpie_status_running_external)
         snapshot.requiresRoot -> stringResource(R.string.capability_linux_root_lost)
@@ -539,8 +545,15 @@ internal fun LocalMagpieScreen(
                 ) {
                     ArrowPreference(
                         title = stringResource(R.string.magpie_open_web_title),
-                        summary = stringResource(R.string.magpie_open_web_summary),
-                        enabled = isRunning && busy == null,
+                        // 管理页端口单独探测；未应答时不提供入口，避免打开连接被拒的页面。
+                        summary = stringResource(
+                            if (magpieWebUiAvailable(snapshot)) {
+                                R.string.magpie_open_web_summary
+                            } else {
+                                R.string.magpie_open_web_summary_not_ready
+                            },
+                        ),
+                        enabled = magpieWebUiAvailable(snapshot) && busy == null,
                         onClick = { openWebUi() },
                     )
                     val providerSummary = when {

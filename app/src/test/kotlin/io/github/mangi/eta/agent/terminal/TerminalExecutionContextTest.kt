@@ -4,6 +4,7 @@ import java.io.File
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -11,6 +12,7 @@ import org.junit.rules.TemporaryFolder
 import io.github.mangi.eta.agent.terminal.linux.AlpineEnvironmentPaths
 import io.github.mangi.eta.agent.terminal.linux.LinuxEnvironmentPaths
 import io.github.mangi.eta.agent.terminal.linux.SharedFolderMount
+import io.github.mangi.eta.agent.terminal.linux.SharedFolderMounts
 
 class TerminalExecutionContextTest {
     @get:Rule val temporary = TemporaryFolder()
@@ -29,7 +31,7 @@ class TerminalExecutionContextTest {
         val workspace = File(temporary.root, "terminal-user/workspace").path
         val context = TerminalExecutionContext(
             linuxEnvironment = TerminalEnvironment.DEBIAN,
-            linuxRootfsPath = File(temporary.root, "terminal-user/proot/debian/rootfs").path,
+            linuxRootfsPath = File(temporary.root, "terminal-user/proot/debian/rootfs").invariantSeparatorsPath,
             userWorkspacePath = workspace,
         )
 
@@ -46,7 +48,7 @@ class TerminalExecutionContextTest {
         val workspace = File(temporary.root, "terminal-user/workspace").path
         val context = TerminalExecutionContext(
             linuxEnvironment = TerminalEnvironment.ALPINE,
-            linuxRootfsPath = File(temporary.root, "terminal/alpine/rootfs").path,
+            linuxRootfsPath = File(temporary.root, "terminal/alpine/rootfs").invariantSeparatorsPath,
             userWorkspacePath = workspace,
         )
 
@@ -63,7 +65,7 @@ class TerminalExecutionContextTest {
         val workspace = File(temporary.root, "terminal/workspace").path
         val context = TerminalExecutionContext(
             linuxEnvironment = TerminalEnvironment.DEBIAN,
-            linuxRootfsPath = File(temporary.root, "terminal/proot/debian/rootfs").path,
+            linuxRootfsPath = File(temporary.root, "terminal/proot/debian/rootfs").invariantSeparatorsPath,
             userWorkspacePath = workspace,
         )
 
@@ -76,7 +78,7 @@ class TerminalExecutionContextTest {
         val rootfs = File(temporary.root, "terminal-user/proot/debian/rootfs").apply { mkdirs() }
         File(rootfs, LinuxEnvironmentPaths.READY_MARKER).writeText("ready")
         val workspace = File(temporary.root, "work\n\"space").path
-        val context = TerminalExecutionContext(TerminalEnvironment.DEBIAN, rootfs.path, workspace)
+        val context = TerminalExecutionContext(TerminalEnvironment.DEBIAN, rootfs.invariantSeparatorsPath, workspace)
 
         val description = context.description(rootAvailable = false)
         assertTrue(context.linuxReady)
@@ -101,7 +103,7 @@ class TerminalExecutionContextTest {
     @Test fun descriptionIncludesConfiguredSharedFolderMappings() {
         val context = TerminalExecutionContext(
             linuxEnvironment = TerminalEnvironment.DEBIAN,
-            linuxRootfsPath = File(temporary.root, "terminal-user/proot/debian/rootfs").path,
+            linuxRootfsPath = File(temporary.root, "terminal-user/proot/debian/rootfs").invariantSeparatorsPath,
             userWorkspacePath = "/eta/workspace",
             sharedMounts = listOf(
                 SharedFolderMount(name = "Download", sourcePath = "/sdcard/Download"),
@@ -109,21 +111,68 @@ class TerminalExecutionContextTest {
             ),
         )
         val description = context.description(rootAvailable = false)
-        assertTrue(description.contains("\"/workspace/mounts/Download\" <-> \"/sdcard/Download\""))
-        assertTrue(description.contains("\"/workspace/mounts/repos\" <-> \"/sdcard/Projects\""))
+        // 引号与转义按当前平台的 JSONObject 规则生成：各实现对 '/' 的处理并不一致。
+        assertTrue(
+            description.contains(
+                "${JSONObject.quote("${SharedFolderMounts.LINUX_MOUNTS_ROOT}/Download")} <-> " +
+                    JSONObject.quote("/sdcard/Download"),
+            ),
+        )
+        assertTrue(
+            description.contains(
+                "${JSONObject.quote("${SharedFolderMounts.LINUX_MOUNTS_ROOT}/repos")} <-> " +
+                    JSONObject.quote("/sdcard/Projects"),
+            ),
+        )
         assertTrue(description.contains("shared_mounts:"))
     }
 
     @Test fun chrootDescriptionExplainsTheSharedWorkspaceAndPrivateFallback() {
         val context = TerminalExecutionContext(
             linuxEnvironment = TerminalEnvironment.ALPINE,
-            linuxRootfsPath = File(temporary.root, "terminal/alpine/rootfs").path,
+            linuxRootfsPath = File(temporary.root, "terminal/alpine/rootfs").invariantSeparatorsPath,
             userWorkspacePath = "/eta/workspace",
         )
         val rooted = context.description(rootAvailable = true)
-        assertTrue(rooted.contains("android (default): identity=root, cwd=\"/data/local/tmp/eta\""))
-        assertTrue(rooted.contains("workspace_bind: Linux \"/workspace\" <-> Android \"/data/local/tmp/eta\""))
-        assertTrue(context.description(rootAvailable = false).contains("android (default): identity=user, cwd=\"/eta/workspace\""))
+        assertTrue(
+            rooted.contains("android (default): identity=root, cwd=${JSONObject.quote("/data/local/tmp/eta")}"),
+        )
+        assertTrue(
+            rooted.contains(
+                "workspace_bind: Linux ${JSONObject.quote("/workspace")} <-> Android " +
+                    JSONObject.quote("/data/local/tmp/eta"),
+            ),
+        )
+        assertTrue(
+            context.description(rootAvailable = false)
+                .contains("android (default): identity=user, cwd=${JSONObject.quote("/eta/workspace")}"),
+        )
+    }
+
+    @Test fun prootPublicStorageFollowsTheLatestGrantAndRevocation() {
+        val proot = TerminalExecutionContext(
+            linuxEnvironment = TerminalEnvironment.DEBIAN,
+            linuxRootfsPath = File(temporary.root, "terminal-user/proot/debian/rootfs").invariantSeparatorsPath,
+            userWorkspacePath = "/eta/workspace",
+            sharedMounts = listOf(SharedFolderMount(name = "Download", sourcePath = "/sdcard/Download")),
+        )
+        val granted = proot.copy(publicStorageGranted = true)
+        val revoked = proot.copy(publicStorageGranted = false)
+
+        assertTrue(granted.sharedStorageVisible)
+        assertEquals("/workspace/mounts/Download/file", granted.linuxPathOf("/sdcard/Download/file"))
+        assertEquals(
+            "/storage/emulated/0/Download",
+            granted.copy(sharedMounts = emptyList()).linuxPathOf("/sdcard/Download"),
+        )
+        // 未授权或撤销后公共目录不再绑定，共享源不再映射，私有工作区照常可用。
+        assertFalse(revoked.sharedStorageVisible)
+        assertNull(revoked.linuxPathOf("/sdcard/Download/file"))
+        assertNull(revoked.linuxPathOf("/storage/emulated/0/Download"))
+        assertNull(revoked.androidPathOf("/workspace/mounts/Download"))
+        assertEquals("/workspace/repo", revoked.linuxPathOf("/eta/workspace/repo"))
+        // chroot 始终直接挂载宿主共享存储，不受该授权影响。
+        assertTrue(revoked.copy(linuxRootfsPath = "/data/user/0/eta/files/terminal/alpine/rootfs").sharedStorageVisible)
     }
 
     @Test fun linuxEnvironmentHintsFireOnlyWhenAndroidFailsOnLinuxCommandOrPath() {

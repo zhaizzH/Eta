@@ -14,7 +14,54 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.Environment
 import android.os.LocaleList
+import java.io.File
 import java.util.Locale
+
+/**
+ * 公共目录（共享存储）访问能力，同时表示用户点击授权入口后应走的流程。
+ */
+internal enum class PublicStorageAccess {
+    /** 已授权，普通应用进程可直接读写公共目录。 */
+    GRANTED,
+
+    /** 运行时权限已给，但旧版存储模式未生效，公共目录仍被系统隔离。 */
+    RESTRICTED,
+
+    /** 尚未授权，可再次弹出运行时授权框（仅 Android 10）。 */
+    RUNTIME_REQUEST,
+
+    /** 尚未授权，系统不再弹窗，只能引导到应用详情页。 */
+    APP_DETAILS,
+
+    /** 尚未授权，需要打开系统的"所有文件访问"设置页（Android 11 起）。 */
+    ALL_FILES_SETTINGS,
+}
+
+/**
+ * 公共目录授权的版本分流与结果判定。
+ *
+ * Android 11 起只有"所有文件访问"特殊授权；Android 10 走运行时读写权限，并需确认旧版存储模式
+ * 确实生效，否则即使已经给过权限，公共目录仍被隔离，此时应说明原因而不是循环申请。
+ */
+internal fun resolvePublicStorageAccess(
+    sdkInt: Int,
+    runtimeGranted: Boolean,
+    legacyStorageActive: Boolean,
+    publicStorageReadable: Boolean,
+    allFilesManager: Boolean,
+    canRequestAgain: Boolean,
+    publicStorageWritable: Boolean = publicStorageReadable,
+): PublicStorageAccess {
+    if (sdkInt >= Build.VERSION_CODES.R) {
+        return if (allFilesManager) PublicStorageAccess.GRANTED else PublicStorageAccess.ALL_FILES_SETTINGS
+    }
+    return when {
+        !runtimeGranted && canRequestAgain -> PublicStorageAccess.RUNTIME_REQUEST
+        !runtimeGranted -> PublicStorageAccess.APP_DETAILS
+        !legacyStorageActive || !publicStorageReadable || !publicStorageWritable -> PublicStorageAccess.RESTRICTED
+        else -> PublicStorageAccess.GRANTED
+    }
+}
 
 /**
  * Android 10（API 29）兼容层。
@@ -24,19 +71,90 @@ import java.util.Locale
  */
 object PlatformCompat {
 
+    /** 公共目录的宿主路径；Android 10 旧版存储模式下普通进程可直接读写。 */
+    const val PUBLIC_STORAGE_ROOT = "/storage/emulated/0"
+
+    /** Android 10 及以下承载公共目录读写能力的运行时权限。 */
+    val LEGACY_STORAGE_PERMISSIONS = arrayOf(
+        Manifest.permission.READ_EXTERNAL_STORAGE,
+        Manifest.permission.WRITE_EXTERNAL_STORAGE,
+    )
+
     /**
-     * 是否持有"所有文件访问"能力。
+     * 是否持有"所有文件访问"能力，即普通应用进程能否直接读写公共目录。
      *
-     * API 30 起由 [Environment.isExternalStorageManager] 判定；API 29 及以下
-     * 不存在该接口，等价能力来自 `READ/WRITE_EXTERNAL_STORAGE` 运行时授权。
+     * API 30 起由 [Environment.isExternalStorageManager] 判定；API 29 没有该接口，
+     * 等价能力来自 `READ/WRITE_EXTERNAL_STORAGE` 运行时授权加旧版存储模式，
+     * 缺任一项时系统仍按隔离存储处理，公共目录实际不可访问。
      */
-    fun hasAllFilesAccess(context: Context): Boolean {
+    fun hasAllFilesAccess(context: Context): Boolean =
+        publicStorageAccess(context) == PublicStorageAccess.GRANTED
+
+    /**
+     * 运行时权限已授予、但旧版存储模式未生效，公共目录仍被系统隔离。
+     * 此时应说明具体原因，而不是循环拉起授权。
+     */
+    internal fun publicStorageRestricted(context: Context): Boolean =
+        publicStorageAccess(context) == PublicStorageAccess.RESTRICTED
+
+    /**
+     * 公共目录授权状态与下一步动作，权限健康页、工作区与共享目录三个入口共用。
+     *
+     * [canRequestAgain] 表示系统是否仍会弹出运行时授权框，仅在 API 29 判定未授权时使用。
+     */
+    internal fun publicStorageAccess(
+        context: Context,
+        canRequestAgain: Boolean = false,
+    ): PublicStorageAccess {
+        // 版本分流只做一次：API 30 起不查旧版运行时权限，API 29 也不去问只有 30 起才有的接口。
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            return Environment.isExternalStorageManager()
+            return resolvePublicStorageAccess(
+                sdkInt = Build.VERSION.SDK_INT,
+                runtimeGranted = false,
+                legacyStorageActive = true,
+                publicStorageReadable = true,
+                allFilesManager = allFilesManager(),
+                canRequestAgain = canRequestAgain,
+            )
         }
-        return context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
-            PackageManager.PERMISSION_GRANTED
+        val runtimeGranted = LEGACY_STORAGE_PERMISSIONS.all { permission ->
+            context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+        }
+        // 没给权限时结论已经确定，不再探测旧版存储模式与目录可读写性，省掉一次页面上的磁盘判断。
+        return resolvePublicStorageAccess(
+            sdkInt = Build.VERSION.SDK_INT,
+            runtimeGranted = runtimeGranted,
+            legacyStorageActive = !runtimeGranted || legacyStorageActive(),
+            publicStorageReadable = !runtimeGranted || publicStorageReadable(),
+            allFilesManager = false,
+            canRequestAgain = canRequestAgain,
+            publicStorageWritable = !runtimeGranted || publicStorageWritable(),
+        )
     }
+
+    /** Android 10 起才有旧版存储模式开关；更低版本按旧模型处理。 */
+    private fun legacyStorageActive(): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            Environment.isExternalStorageLegacy()
+        } else {
+            true
+        }
+
+    /** 公共目录当前是否真的可读；隔离存储下该路径返回不可读。 */
+    private fun publicStorageReadable(): Boolean = runCatching { File(PUBLIC_STORAGE_ROOT).canRead() }
+        .getOrDefault(false)
+
+    /** 公共目录当前是否真的可写；仅有读权限时仍不能当作可分享目录挂载。 */
+    private fun publicStorageWritable(): Boolean = runCatching { File(PUBLIC_STORAGE_ROOT).canWrite() }
+        .getOrDefault(false)
+
+    /** API 30 起存在"所有文件访问"特殊授权，更低版本没有该接口。 */
+    private fun allFilesManager(): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            false
+        }
 
     /**
      * 读取应用信息。API 33 起标志位改为 `ApplicationInfoFlags` 类型，

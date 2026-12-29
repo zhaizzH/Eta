@@ -52,6 +52,21 @@ internal class DetachedTaskSupervisor(
             File(context.filesDir, "terminal-daemons.json")
     }
 
+    // 缺少 setsid 时，普通守护任务仍能启动，其探测和回收命令也必须能运行。
+    // 只对内部管理脚本启用进程树回退，保留交互命令和 Root 的原有隔离要求。
+    private val userManagementSupervisor by lazy {
+        if (oneShotSupervisor.setsidSupport() == SetsidSupport.MISSING) {
+            ShellProcessSupervisor(
+                allowTreeFallback = true,
+                setsidCommand = oneShotSupervisor.setsidCommand,
+                rootAvailable = rootAvailable,
+            )
+        } else oneShotSupervisor
+    }
+
+    private fun managementSupervisor(identity: String): ShellProcessSupervisor =
+        if (identity == "user") userManagementSupervisor else oneShotSupervisor
+
     /** command/cwd/identity/environment 必须已由调用方归一化。 */
     fun start(
         command: String,
@@ -152,7 +167,7 @@ internal class DetachedTaskSupervisor(
                     "then echo '${task.id} 1'; else echo '${task.id} 0'; fi"
             }
             val result = runOneShotShell(
-                processSupervisor = oneShotSupervisor,
+                processSupervisor = managementSupervisor(identity),
                 identity = identity,
                 command = probeScript,
                 timeoutSeconds = 15,
@@ -190,7 +205,7 @@ internal class DetachedTaskSupervisor(
         if (task.identity == "root" && !rootAvailable()) return DaemonLogsResult(ok = false, code = "ROOT_REQUIRED", message = "Root 授权不可用")
         val limit = maxBytes.coerceIn(1_024, MAX_LOG_READ_BYTES)
         val result = runOneShotShell(
-            processSupervisor = oneShotSupervisor,
+            processSupervisor = managementSupervisor(task.identity),
             identity = task.identity,
             command = "tail -c $limit ${shellQuote(hostDaemonPath(task, task.logPath))} 2>/dev/null",
             timeoutSeconds = 15,
@@ -289,7 +304,7 @@ internal class DetachedTaskSupervisor(
     private fun readCommandExit(task: DetachedTask): Int? {
         val path = hostDaemonPath(task, task.logPath.removeSuffix(".log") + ".exit")
         val result = runOneShotShell(
-            processSupervisor = oneShotSupervisor,
+            processSupervisor = managementSupervisor(task.identity),
             identity = task.identity,
             command = "head -c 32 ${shellQuote(path)} 2>/dev/null",
             timeoutSeconds = 5,
@@ -329,31 +344,86 @@ internal class DetachedTaskSupervisor(
             live.supervisor.terminateAndReap(live.process)
             if (!removeFiles) return true
         }
+        val proof = shellQuote(ownerProof(task))
+        // 只有确认处于独立进程组（setsid 等待参数可用）的记录才允许按组发信号：
+        // 回退启动的进程沿用宿主进程组，把 PID 当组号会打到无关进程。
+        val allowGroupSignal = task.isolatedGroup != false
         val stopScript = buildString {
-            appendLine(aliveCheckFunction())
-            appendLine("if eta_alive ${task.pid} ${shellQuote(ownerProof(task))}; then")
-            // setsid 路径下 pgid==pid，按组一次收整棵树；无 setsid 的退化环境只杀主进程。
-            if (task.isolatedGroup != null) {
-                appendLine("  kill -TERM ${if (task.isolatedGroup) "-" else ""}${task.pid} 2>/dev/null")
-            } else appendLine("  if [ -d /proc ]; then kill -TERM -${task.pid} 2>/dev/null; else kill -TERM ${task.pid} 2>/dev/null; fi")
+            appendLine(stopHelperFunctions())
+            appendLine("eta_root=${task.pid}")
+            appendLine("eta_proof=$proof")
+            appendLine("eta_group=${if (allowGroupSignal) 1 else 0}")
+            // 先核对根 PID 是否仍属于本任务：复用该 PID 的外来进程绝不接收信号，包括按组信号。
+            appendLine("eta_owner=\$(eta_ownership \"\$eta_root\" \"\$eta_proof\")")
+            // 存活但读不出归属时不能假报停止，也不能删除记录，交回调用方保留停止入口。
+            appendLine("[ \"\$eta_owner\" = unknown ] && exit 82")
+            appendLine("eta_targets=")
+            appendLine("if [ \"\$eta_owner\" = ours ]; then")
+            appendLine("  eta_targets=\" \$eta_root \$(eta_tree_pids \"\$eta_root\")\"")
+            appendLine("fi")
+            // 候选集只扫一次 /proc：仅按本次任务的随机 token 收集，之后逐个信号前都重新核对归属。
+            appendLine("for eta_cand in \$(eta_owned_pids \"\$eta_proof\"); do")
+            appendLine("  case \"\$eta_targets \" in *\" \$eta_cand \"*) continue ;; esac")
+            appendLine("  eta_targets=\"\$eta_targets \$eta_cand\"")
+            appendLine("done")
+            // 组信号额外要求根进程此刻仍是本任务的组首，PID 被复用后拿不到这一条。
+            appendLine("eta_group_owned() { [ \"\$eta_group\" = 1 ] && [ \"\$(eta_process_group \"\$eta_root\")\" = \"\$eta_root\" ] && eta_owned \"\$eta_root\" \"\$eta_proof\"; }")
+            appendLine("eta_signal() {")
+            appendLine("  if eta_group_owned; then kill -\$1 \"-\$eta_root\" 2>/dev/null; fi")
+            appendLine("  for eta_target in \$eta_targets; do")
+            appendLine("    eta_owned \"\$eta_target\" \"\$eta_proof\" && kill -\$1 \"\$eta_target\" 2>/dev/null")
+            appendLine("  done")
+            appendLine("}")
+            appendLine("eta_survivors() {")
+            appendLine("  for eta_target in \$eta_targets; do")
+            appendLine("    eta_owned \"\$eta_target\" \"\$eta_proof\" && printf '%s\\n' \"\$eta_target\"")
+            appendLine("  done")
+            appendLine("}")
+            appendLine("if [ -n \"\$eta_targets\" ]; then")
+            appendLine("  eta_signal TERM")
             appendLine("  sleep 1")
-            appendLine("  if eta_alive ${task.pid} ${shellQuote(ownerProof(task))}; then")
-            if (task.isolatedGroup != null) {
-                appendLine("    kill -9 ${if (task.isolatedGroup) "-" else ""}${task.pid} 2>/dev/null")
-            } else appendLine("    if [ -d /proc ]; then kill -9 -${task.pid} 2>/dev/null; else kill -9 ${task.pid} 2>/dev/null; fi")
-            appendLine("  fi")
+            appendLine("  eta_signal KILL")
             appendLine("  sleep 0.1")
-            appendLine("  eta_alive ${task.pid} ${shellQuote(ownerProof(task))} && exit 81")
+            appendLine("  if [ -n \"\$(eta_survivors)\" ]; then")
+            appendLine("    eta_signal KILL")
+            appendLine("    sleep 0.1")
+            appendLine("    [ -z \"\$(eta_survivors)\" ] || exit 81")
+            appendLine("  fi")
             appendLine("fi")
             if (removeFiles) append("rm -f ${shellQuote(hostDaemonPath(task, task.logPath))} ${shellQuote(hostDaemonPath(task, task.logPath.removeSuffix(".log") + ".pid"))} ${shellQuote(hostDaemonPath(task, task.logPath.removeSuffix(".log") + ".exit"))}")
         }
         val result = runOneShotShell(
-            processSupervisor = oneShotSupervisor,
+            processSupervisor = managementSupervisor(task.identity),
             identity = task.identity,
             command = stopScript,
             timeoutSeconds = 10,
         )
+        if (result.exitCode != 0) {
+            logger.warn(
+                "Agent terminal daemon action=stop outcome=failed taskId=${task.id} exitCode=${result.exitCode}"
+            )
+        }
         return result.exitCode == 0
+    }
+
+    /**
+     * 按归属标记回收本任务的残留进程：token 每任务随机，只有携带该 token 的进程会被终止，
+     * 供启动失败或 PID 未落地时兜底，不会误伤外部实例。
+     */
+    internal fun killOwnedProcesses(token: String): Boolean {
+        val proof = shellQuote("$ETA_PROCESS_OWNER_ENV=$token")
+        val script = """
+            ${ownedPidsFunction()}
+            for eta_owned in ${'$'}(eta_owned_pids $proof); do kill -TERM "${'$'}eta_owned" 2>/dev/null; done
+            sleep 0.2
+            for eta_owned in ${'$'}(eta_owned_pids $proof); do kill -9 "${'$'}eta_owned" 2>/dev/null; done
+        """.trimIndent()
+        return runOneShotShell(
+            processSupervisor = userManagementSupervisor,
+            identity = "user",
+            command = script,
+            timeoutSeconds = 10,
+        ).exitCode == 0
     }
 
     /** 存活判定校验 ownership token：PID 被系统复用时不会把无关进程当作本任务。无 /proc 的环境退化为存在性探测。 */
@@ -364,6 +434,82 @@ internal class DetachedTaskSupervisor(
                 "tr '\\000' '\\n' < /proc/\$1/environ 2>/dev/null | grep -Fqx \"\$2\"; " +
             "else kill -0 \"\$1\" 2>/dev/null; fi; " +
             "}"
+
+    /**
+     * 停止阶段的进程归属与树形回收。先用单个 PID 的归属标记确认根进程属于本任务，
+     * 再沿父子关系收整棵子树，并按本次任务的随机 token 兜底回收已脱离父进程的残留。
+     * 发信号前的每一步都以 /proc/<pid>/environ 的标记为准，PID 被复用时不会误伤外来进程。
+     */
+    private fun stopHelperFunctions(): String = """
+        ${aliveCheckFunction()}
+        eta_stat_tail() {
+          eta_stat_file=/proc/${'$'}1/stat
+          [ -r "${'$'}eta_stat_file" ] || return 1
+          IFS= read -r eta_stat_line < "${'$'}eta_stat_file" || return 1
+          printf '%s\n' "${'$'}{eta_stat_line##*) }"
+        }
+        eta_process_group() {
+          eta_group=${'$'}(eta_stat_tail "${'$'}1") || return 1
+          set -- ${'$'}eta_group
+          printf '%s\n' "${'$'}3"
+        }
+        ${ownedPidsFunction()}
+        eta_owned() {
+          [ -r "/proc/${'$'}1/environ" ] || return 1
+          tr '\000' '\n' < "/proc/${'$'}1/environ" 2>/dev/null | grep -Fqx "${'$'}2"
+        }
+        eta_ownership() {
+          if [ ! -d /proc ]; then
+            if kill -0 "${'$'}1" 2>/dev/null; then printf 'unknown\n'; else printf 'dead\n'; fi
+            return 0
+          fi
+          [ -e "/proc/${'$'}1" ] || { printf 'dead\n'; return 0; }
+          [ -r "/proc/${'$'}1/environ" ] || { printf 'unknown\n'; return 0; }
+          if eta_owned "${'$'}1" "${'$'}2"; then printf 'ours\n'; else printf 'foreign\n'; fi
+        }
+        eta_children_of() {
+          eta_parent=${'$'}1
+          for eta_child_stat in /proc/[0-9]*/stat; do
+            [ -r "${'$'}eta_child_stat" ] || continue
+            IFS= read -r eta_child_line < "${'$'}eta_child_stat" || continue
+            eta_child_pid=${'$'}{eta_child_line%% *}
+            [ "${'$'}eta_child_pid" != "${'$'}${'$'}" ] || continue
+            set -- ${'$'}{eta_child_line##*) }
+            [ "${'$'}2" = "${'$'}eta_parent" ] || continue
+            printf '%s\n' "${'$'}eta_child_pid"
+          done
+        }
+        eta_tree_pids() {
+          eta_found=
+          eta_queue=" ${'$'}1"
+          while [ -n "${'$'}eta_queue" ]; do
+            eta_next=
+            for eta_node in ${'$'}eta_queue; do
+              for eta_child in ${'$'}(eta_children_of "${'$'}eta_node"); do
+                case "${'$'}eta_found " in
+                  *" ${'$'}eta_child "*) continue ;;
+                esac
+                eta_found="${'$'}eta_found ${'$'}eta_child"
+                eta_next="${'$'}eta_next ${'$'}eta_child"
+              done
+            done
+            eta_queue=${'$'}eta_next
+          done
+          printf '%s\n' "${'$'}eta_found"
+        }
+    """.trimIndent()
+
+    /** 携带本次任务 token 的进程：用于回收已脱离父进程的残留，未携带该 token 的外部实例不在其中。 */
+    private fun ownedPidsFunction(): String = """
+        eta_owned_pids() {
+          for eta_env_file in /proc/[0-9]*/environ; do
+            [ -r "${'$'}eta_env_file" ] || continue
+            tr '\000' '\n' < "${'$'}eta_env_file" 2>/dev/null | grep -Fqx "${'$'}1" || continue
+            eta_owned_path=${'$'}{eta_env_file#/proc/}
+            printf '%s\n' "${'$'}{eta_owned_path%/environ}"
+          done
+        }
+    """.trimIndent()
 
     private fun ownerProof(task: DetachedTask): String = "$ETA_PROCESS_OWNER_ENV=${task.token}"
 
@@ -402,12 +548,11 @@ internal class DetachedTaskSupervisor(
                 return@synchronized DaemonStartResult.Failed("TASK_CANCELLED", "后台任务已取消")
             }
             val script = "printf '%s\\n' \"${'$'}${'$'}\" > ${shellQuote(pidFile.absolutePath)}; $payload"
-            val launcher = "if command -v setsid >/dev/null 2>&1; then exec setsid -w sh -c ${shellQuote(script)}; else exec sh -c ${shellQuote(script)}; fi"
+            val launcher = buildUserDaemonLauncher(script, oneShotSupervisor.setsidSupport(), oneShotSupervisor.setsidCommand)
             val process = try {
-                ProcessBuilder("sh", "-c", launcher).apply {
+                ProcessBuilder("sh", "-c", launcher.command).apply {
                     environment()[ETA_PROCESS_OWNER_ENV] = token
                     if (environment == TerminalEnvironment.ANDROID) environment()["HOME"] = workspace
-                    redirectInput(File("/dev/null"))
                     redirectOutput(logFile)
                     redirectErrorStream(true)
                 }.start()
@@ -415,11 +560,15 @@ internal class DetachedTaskSupervisor(
                 releaseUserLease(lease)
                 return@synchronized DaemonStartResult.Failed("PROCESS_START_FAILED", "无法启动后台任务")
             }
+            // 守护任务不读 stdin：立即关闭管道让它读到 EOF，等价于 /dev/null 且不依赖该路径存在。
+            runCatching { process.outputStream.close() }
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
             while (pidFile.length() == 0L && process.isAlive && System.nanoTime() < deadline) Thread.sleep(10)
             val pid = if (pidFile.isFile) pidFile.readText().trim().toLongOrNull() else null
             if (pid == null || pid <= 1) {
                 process.destroyForcibly()
+                // 启动器可能在写入 PID 前就已经跑起目标命令，按归属标记兜底回收，不留孤儿进程。
+                killOwnedProcesses(token)
                 releaseUserLease(lease)
                 return@synchronized DaemonStartResult.Failed("PROCESS_START_FAILED", "后台任务未完成启动")
             }
@@ -436,6 +585,7 @@ internal class DetachedTaskSupervisor(
                 backend = if (environment.isLinux) LinuxExecutionBackend.PROOT else LinuxExecutionBackend.CHROOT,
                 hostWorkspace = workspace,
                 description = description,
+                isolatedGroup = launcher.isolatedGroup,
             )
             USER_WAITERS.add(id)
             if (!synchronized(RECORDS_LOCK) { saveTasksLocked(loadTasksLocked() + task) }) {
@@ -471,7 +621,7 @@ internal class DetachedTaskSupervisor(
             try {
                 while (!stopped.get()) {
                     val result = runOneShotShell(
-                        processSupervisor = oneShotSupervisor, identity = "user",
+                        processSupervisor = userManagementSupervisor, identity = "user",
                         command = aliveCheckFunction() + "\nif eta_alive ${task.pid} ${shellQuote(ownerProof(task))}; then echo alive; else echo exited; fi",
                         timeoutSeconds = 5,
                     )
@@ -560,7 +710,7 @@ internal class DetachedTaskSupervisor(
                     shellQuote(hostDaemonPath(it.task, it.task.logPath.removeSuffix(".log") + ".exit"))
             }
             runOneShotShell(
-                processSupervisor = oneShotSupervisor,
+                processSupervisor = managementSupervisor(identity),
                 identity = identity,
                 command = removeScript,
                 timeoutSeconds = 10,
@@ -602,3 +752,20 @@ internal class DetachedTaskSupervisor(
         }
 
 }
+
+/** 普通用户守护任务的宿主启动器，以及它是否真的建立了独立进程组。 */
+internal data class UserDaemonLauncher(val command: String, val isolatedGroup: Boolean)
+
+/**
+ * 只有探测到 setsid 支持等待参数时才用它建独立会话；缺少命令或不支持该参数（Android 10 的 toybox）
+ * 时退回可追踪的宿主 shell，目标命令仍在宿主进程组里，停止阶段不得把 PID 当组号。
+ */
+internal fun buildUserDaemonLauncher(script: String, setsid: SetsidSupport, setsidCommand: String): UserDaemonLauncher =
+    if (setsid == SetsidSupport.READY) {
+        UserDaemonLauncher(
+            command = "exec ${shellQuote(setsidCommand)} -w sh -c ${shellQuote(script)}",
+            isolatedGroup = true,
+        )
+    } else {
+        UserDaemonLauncher(command = "exec sh -c ${shellQuote(script)}", isolatedGroup = false)
+    }

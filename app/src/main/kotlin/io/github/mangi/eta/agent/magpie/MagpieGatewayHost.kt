@@ -61,10 +61,59 @@ internal data class MagpieHostSnapshot(
     val runningDistribution: LinuxDistribution? = null,
     val runningBackend: LinuxExecutionBackend? = null,
     val gatewayReachable: Boolean = false,
+    val webUiReachable: Boolean = false,
     val providerLinked: Boolean = false,
     val providerEnabled: Boolean = false,
     val providerModelCount: Int = 0,
 )
+
+/** 点击启动时的前置判定：托管实例与外部实例都不重复启动，未就绪如实回报而不报成功。 */
+internal enum class MagpieStartDecision {
+    START,
+    ALREADY_RUNNING,
+    ALREADY_NOT_READY,
+    EXTERNAL_RUNNING,
+    ROOT_REQUIRED,
+    ENVIRONMENT_NOT_READY,
+    NOT_INSTALLED,
+}
+
+internal fun magpieStartDecision(snapshot: MagpieHostSnapshot): MagpieStartDecision = when {
+    snapshot.runState == MagpieRunState.RUNNING_MANAGED && snapshot.gatewayReachable -> MagpieStartDecision.ALREADY_RUNNING
+    snapshot.runState == MagpieRunState.RUNNING_MANAGED -> MagpieStartDecision.ALREADY_NOT_READY
+    snapshot.runState == MagpieRunState.RUNNING_EXTERNAL -> MagpieStartDecision.EXTERNAL_RUNNING
+    snapshot.requiresRoot -> MagpieStartDecision.ROOT_REQUIRED
+    !snapshot.environmentReady -> MagpieStartDecision.ENVIRONMENT_NOT_READY
+    !snapshot.installed -> MagpieStartDecision.NOT_INSTALLED
+    else -> MagpieStartDecision.START
+}
+
+/** 启动后等待网关就绪的结果：探测耗尽仍无响应与进程提前退出分开，二者都不算启动成功。 */
+internal enum class MagpieStartReadiness { READY, EXITED_EARLY, NOT_READY }
+
+/**
+ * 启动后的就绪等待：以网关模型列表探测成功为唯一就绪依据。
+ * 探测耗尽但进程还在时报未就绪（界面保留停止入口），进程已退出则单独回报。
+ * 等待用 [delay]，协程被取消时取消异常照常向上传播，不会被这里吞掉。
+ */
+internal suspend fun awaitMagpieStartReadiness(
+    attempts: Int,
+    intervalMs: Long,
+    probeGateway: () -> Boolean,
+    stillRunning: () -> Boolean,
+): MagpieStartReadiness {
+    repeat(attempts) {
+        if (probeGateway()) return MagpieStartReadiness.READY
+        if (!stillRunning()) return MagpieStartReadiness.EXITED_EARLY
+        if (it < attempts - 1) delay(intervalMs)
+    }
+    return MagpieStartReadiness.NOT_READY
+}
+
+/** 管理页入口只在端口真的应答、且确有运行中实例时开放，避免打开一个连接被拒的页面。 */
+internal fun magpieWebUiAvailable(snapshot: MagpieHostSnapshot): Boolean =
+    snapshot.webUiReachable &&
+        (snapshot.runState == MagpieRunState.RUNNING_MANAGED || snapshot.runState == MagpieRunState.RUNNING_EXTERNAL)
 
 internal sealed interface MagpieActionResult {
     data object Success : MagpieActionResult
@@ -88,6 +137,7 @@ internal object MagpieGatewayHost {
     const val GATEWAY_MODELS_URL = "$GATEWAY_BASE_URL/models"
     const val WEB_UI_BASE_URL = "http://${MagpieInstaller.GATEWAY_HOST}:${MagpieInstaller.WEB_PORT}"
     const val DAEMON_DESCRIPTION = "magpie_gateway"
+    const val START_NOT_READY = "NOT_READY"
 
     private const val LOCAL_API_KEY = "magpie"
     private const val WEB_KEY_BYTES = 24
@@ -134,6 +184,8 @@ internal object MagpieGatewayHost {
         }
         val runningDistribution = managed?.environment?.let(::distributionOf)
         val provider = runCatching { ProviderRepository.providerById(LOCAL_PROVIDER_ID) }.getOrNull()
+        // 管理页与网关模型列表分开探测：一个端口可达不代表另一个也能打开。
+        val webReachable = runState != MagpieRunState.STOPPED && probeWebUiReachable()
 
         MagpieHostSnapshot(
             distribution = distribution,
@@ -147,6 +199,7 @@ internal object MagpieGatewayHost {
             runningDistribution = runningDistribution,
             runningBackend = managed?.backend,
             gatewayReachable = reachable,
+            webUiReachable = webReachable,
             providerLinked = provider != null,
             providerEnabled = provider?.isEnabled == true,
             providerModelCount = provider?.models?.size ?: 0,
@@ -157,19 +210,19 @@ internal object MagpieGatewayHost {
         withContext(Dispatchers.IO) {
             val app = context.applicationContext
             val current = refresh(app)
-            if (current.runState == MagpieRunState.RUNNING_MANAGED ||
-                current.runState == MagpieRunState.RUNNING_EXTERNAL
-            ) {
-                return@withContext MagpieActionResult.Success
-            }
-            if (current.requiresRoot) {
-                return@withContext MagpieActionResult.Failed("ROOT_REQUIRED")
-            }
-            if (!current.environmentReady) {
-                return@withContext MagpieActionResult.Failed("ENVIRONMENT_NOT_READY")
-            }
-            if (!current.installed) {
-                return@withContext MagpieActionResult.Failed("NOT_INSTALLED")
+            when (magpieStartDecision(current)) {
+                // 已有托管实例绝不重复启动；网关还没就绪就如实回报，界面保留停止入口。
+                MagpieStartDecision.ALREADY_NOT_READY -> {
+                    AndroidAgentLogger.warn("Magpie host action=start outcome=already_running_not_ready")
+                    return@withContext MagpieActionResult.Failed(START_NOT_READY)
+                }
+                MagpieStartDecision.ALREADY_RUNNING -> return@withContext MagpieActionResult.Success
+                MagpieStartDecision.EXTERNAL_RUNNING -> return@withContext MagpieActionResult.Success
+                MagpieStartDecision.ROOT_REQUIRED -> return@withContext MagpieActionResult.Failed("ROOT_REQUIRED")
+                MagpieStartDecision.ENVIRONMENT_NOT_READY ->
+                    return@withContext MagpieActionResult.Failed("ENVIRONMENT_NOT_READY")
+                MagpieStartDecision.NOT_INSTALLED -> return@withContext MagpieActionResult.Failed("NOT_INSTALLED")
+                MagpieStartDecision.START -> Unit
             }
             val identity = if (current.backend == LinuxExecutionBackend.PROOT) "user" else "root"
             if (ensureWebKey(app, current.backend) == null) {
@@ -193,25 +246,34 @@ internal object MagpieGatewayHost {
                 }
             }
 
-            // 等待网关端口就绪或提前退出，避免 UI 立即打开 Web 页出现连接拒绝。
-            repeat(STARTUP_PROBE_ATTEMPTS) {
-                if (probeGatewayReachable()) {
+            // 就绪以网关模型列表探测成功为准；探测耗尽但进程仍在时只能报未就绪，不能报成功。
+            val readiness = awaitMagpieStartReadiness(
+                attempts = STARTUP_PROBE_ATTEMPTS,
+                intervalMs = STARTUP_PROBE_INTERVAL_MS,
+                probeGateway = ::probeGatewayReachable,
+                stillRunning = { supervisor(app).list().any { it.task.id == task.id && it.running } },
+            )
+            when (readiness) {
+                MagpieStartReadiness.READY -> {
                     AndroidAgentLogger.info(
                         "Magpie host action=start outcome=ready distribution=${current.distribution.wireName} backend=${current.backend.wireName}",
                     )
                     refresh(app)
-                    return@withContext MagpieActionResult.Success
+                    MagpieActionResult.Success
                 }
-                val stillAlive = supervisor(app).list().any { it.task.id == task.id && it.running }
-                if (!stillAlive) {
+                MagpieStartReadiness.EXITED_EARLY -> {
                     AndroidAgentLogger.warn("Magpie host action=start outcome=exited_early")
                     refresh(app)
-                    return@withContext MagpieActionResult.Failed("EXITED_EARLY")
+                    MagpieActionResult.Failed("EXITED_EARLY")
                 }
-                delay(STARTUP_PROBE_INTERVAL_MS)
+                MagpieStartReadiness.NOT_READY -> {
+                    AndroidAgentLogger.warn(
+                        "Magpie host action=start outcome=not_ready distribution=${current.distribution.wireName} backend=${current.backend.wireName}",
+                    )
+                    refresh(app)
+                    MagpieActionResult.Failed(START_NOT_READY)
+                }
             }
-            refresh(app)
-            MagpieActionResult.Success
         }
     }
 
@@ -335,6 +397,17 @@ internal object MagpieGatewayHost {
         probeClient.newCall(request).execute().use { response ->
             response.isSuccessful
         }
+    } catch (_: Throwable) {
+        false
+    }
+
+    /** 管理页可达性单独探测：只要端口有 HTTP 响应即视为可打开，且请求不带访问密钥。 */
+    private fun probeWebUiReachable(): Boolean = try {
+        val request = Request.Builder()
+            .url("$WEB_UI_BASE_URL/")
+            .get()
+            .build()
+        probeClient.newCall(request).execute().use { true }
     } catch (_: Throwable) {
         false
     }

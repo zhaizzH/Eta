@@ -81,4 +81,5 @@
     <string name="capability_workspace_empty_summary">匯入檔案，或透過終端任務產生檔案</string>
     <string name="capability_workspace_file_export">%1$s · 點按匯出</string>
     <string name="settings_tools_list">工具清單</string>
+  <string name="capability_workspace_public_restricted">系統已授予儲存權限，但舊版儲存模式未生效，公共目錄仍被隔離</string>
 </resources>

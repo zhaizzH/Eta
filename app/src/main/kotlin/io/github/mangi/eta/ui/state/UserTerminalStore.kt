@@ -61,6 +61,8 @@ internal data class TerminalSessionUi(
     val alive: Boolean = true,
     /** 从项目进入终端时创建的会话所属项目；再次从该项目进入时优先复用。 */
     val projectId: String? = null,
+    /** 会话建立时的公共目录授权状态；挂载在建立时固定，授权变化后需要重新打开会话才生效。 */
+    val publicStorageGranted: Boolean = false,
 )
 
 @Immutable
@@ -77,7 +79,23 @@ internal data class UserTerminalUiState(
     val linuxEnvironment: TerminalEnvironment = TerminalEnvironment.ALPINE,
     val daemonTasks: List<DaemonTaskUi> = emptyList(),
     val failMessage: String? = null,
+    /** 公共目录授权在会话建立后发生变化：提示重新打开会话，不自动结束会话。 */
+    val publicStorageStale: Boolean = false,
 )
+
+/** 挂载在会话建立时固定：授权变化后这些存活会话需要重新打开才能生效。 */
+internal fun sessionsNeedingReopenForPublicStorage(
+    sessions: List<TerminalSessionUi>,
+    publicStorageGranted: Boolean,
+): List<TerminalSessionUi> = sessions.filter { session ->
+    session.alive && session.publicStorageGranted != publicStorageGranted
+}
+
+/** 已有存活会话的公共目录挂载是否与当前授权不一致，需要重新打开后生效。 */
+internal fun sessionsNeedReopenForPublicStorage(
+    sessions: List<TerminalSessionUi>,
+    publicStorageGranted: Boolean,
+): Boolean = sessionsNeedingReopenForPublicStorage(sessions, publicStorageGranted).isNotEmpty()
 
 /**
  * 用户手动终端的 App 级状态所有者：把 [UserTerminalController] 的多会话线程模型映射为 Compose 状态。
@@ -144,11 +162,14 @@ internal class UserTerminalStore(
     fun refreshLinuxReady() {
         val selected = LinuxEnvironmentSettingsRepository.current(appContext).terminalEnvironment
         val ready = isReady(selected)
-        _uiState.update {
-            it.copy(
+        val publicStorageGranted = TerminalRuntime.publicStorageGranted
+        _uiState.update { state ->
+            state.copy(
                 linuxEnvironment = selected,
-                environment = if (it.environment.isLinux) selected else it.environment,
+                environment = if (state.environment.isLinux) selected else state.environment,
                 linuxReady = ready,
+                // 授权变化只在界面上提示重新打开会话，既有会话不被自动终止。
+                publicStorageStale = sessionsNeedReopenForPublicStorage(state.sessions, publicStorageGranted),
             )
         }
     }
@@ -203,6 +224,20 @@ internal class UserTerminalStore(
         scope.launch {
             openSessionInternal(environment)
         }
+    }
+
+    /**
+     * 公共目录授权变化后由用户手动触发：按当前授权重开需要刷新的会话，重建公共目录挂载。
+     * 不自动结束任何会话；没有待刷新的会话时只把提示收起。
+     */
+    fun reopenSessionsForPublicStorage() {
+        val granted = TerminalRuntime.publicStorageGranted
+        val stale = sessionsNeedingReopenForPublicStorage(_uiState.value.sessions, granted)
+        if (stale.isEmpty()) {
+            _uiState.update { it.copy(publicStorageStale = false) }
+            return
+        }
+        stale.forEach { restartSession(it.id) }
     }
 
     /** 切换当前会话；块列表、cwd 与运行态随之换绑。 */
@@ -448,6 +483,7 @@ internal class UserTerminalStore(
                     environment = opened.environment,
                     cwd = opened.cwd,
                     projectId = target?.projectId,
+                    publicStorageGranted = TerminalRuntime.publicStorageGranted,
                 )
                 sessionBlocks[opened.sessionId] = emptyList()
                 _uiState.update { state ->
@@ -458,6 +494,7 @@ internal class UserTerminalStore(
                         environment = opened.environment,
                         cwd = opened.cwd,
                         running = false,
+                        publicStorageStale = false,
                     )
                 }
                 opened.sessionId
@@ -472,6 +509,7 @@ internal class UserTerminalStore(
         sessionBlocks[opened.sessionId] = inheritedBlocks
         sessionBuffers.remove(oldId)
         _uiState.update { state ->
+            val publicStorageGranted = TerminalRuntime.publicStorageGranted
             val sessions = state.sessions.map { session ->
                 if (session.id == oldId) {
                     session.copy(
@@ -480,11 +518,13 @@ internal class UserTerminalStore(
                         cwd = opened.cwd,
                         running = false,
                         alive = true,
+                        publicStorageGranted = publicStorageGranted,
                     )
                 } else {
                     session
                 }
             }
+            val stale = sessionsNeedReopenForPublicStorage(sessions, publicStorageGranted)
             if (state.activeSessionId == oldId) {
                 state.copy(
                     sessions = sessions,
@@ -492,9 +532,10 @@ internal class UserTerminalStore(
                     blocks = inheritedBlocks,
                     cwd = opened.cwd,
                     running = false,
+                    publicStorageStale = stale,
                 )
             } else {
-                state.copy(sessions = sessions)
+                state.copy(sessions = sessions, publicStorageStale = stale)
             }
         }
     }
