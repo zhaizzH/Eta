@@ -4,6 +4,7 @@ import java.io.File
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -124,6 +125,32 @@ class TerminalExecutionContextTest {
         assertTrue(rooted.contains("android (default): identity=root, cwd=\"/data/local/tmp/eta\""))
         assertTrue(rooted.contains("workspace_bind: Linux \"/workspace\" <-> Android \"/data/local/tmp/eta\""))
         assertTrue(context.description(rootAvailable = false).contains("android (default): identity=user, cwd=\"/eta/workspace\""))
+    }
+
+    @Test fun prootPublicStorageFollowsTheLatestGrantAndRevocation() {
+        val proot = TerminalExecutionContext(
+            linuxEnvironment = TerminalEnvironment.DEBIAN,
+            linuxRootfsPath = File(temporary.root, "terminal-user/proot/debian/rootfs").path,
+            userWorkspacePath = "/eta/workspace",
+            sharedMounts = listOf(SharedFolderMount(name = "Download", sourcePath = "/sdcard/Download")),
+        )
+        val granted = proot.copy(publicStorageGranted = true)
+        val revoked = proot.copy(publicStorageGranted = false)
+
+        assertTrue(granted.sharedStorageVisible)
+        assertEquals("/workspace/mounts/Download/file", granted.linuxPathOf("/sdcard/Download/file"))
+        assertEquals(
+            "/storage/emulated/0/Download",
+            granted.copy(sharedMounts = emptyList()).linuxPathOf("/sdcard/Download"),
+        )
+        // 未授权或撤销后公共目录不再绑定，共享源不再映射，私有工作区照常可用。
+        assertFalse(revoked.sharedStorageVisible)
+        assertNull(revoked.linuxPathOf("/sdcard/Download/file"))
+        assertNull(revoked.linuxPathOf("/storage/emulated/0/Download"))
+        assertNull(revoked.androidPathOf("/workspace/mounts/Download"))
+        assertEquals("/workspace/repo", revoked.linuxPathOf("/eta/workspace/repo"))
+        // chroot 始终直接挂载宿主共享存储，不受该授权影响。
+        assertTrue(revoked.copy(linuxRootfsPath = "/data/user/0/eta/files/terminal/alpine/rootfs").sharedStorageVisible)
     }
 
     @Test fun linuxEnvironmentHintsFireOnlyWhenAndroidFailsOnLinuxCommandOrPath() {

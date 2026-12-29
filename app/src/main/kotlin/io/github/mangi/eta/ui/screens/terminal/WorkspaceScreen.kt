@@ -1,9 +1,6 @@
 package io.github.mangi.eta.ui.screens.terminal
 
-import android.content.Intent
-import android.net.Uri
 import android.os.Environment
-import android.provider.Settings
 import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -29,6 +26,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.core.PlatformCompat
+import io.github.mangi.eta.core.PublicStorageAccess
+import io.github.mangi.eta.ui.app.rememberPublicStorageAccessRequest
 import io.github.mangi.eta.ui.state.WorkspaceEntry
 import io.github.mangi.eta.ui.state.WorkspaceFileStore
 import io.github.mangi.eta.ui.components.ListEmptyState
@@ -64,8 +63,11 @@ internal fun WorkspaceScreen(onBack: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<WorkspaceMessage?>(null) }
     var publicAccess by remember { mutableStateOf(PlatformCompat.hasAllFilesAccess(context)) }
-    val accessLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        publicAccess = PlatformCompat.hasAllFilesAccess(context)
+    var publicRestricted by remember { mutableStateOf(PlatformCompat.publicStorageRestricted(context)) }
+    // 与权限健康页、共享目录共用同一授权流程；返回后按实际能力刷新本页状态。
+    val requestPublicStorageAccess = rememberPublicStorageAccessRequest { access ->
+        publicAccess = access == PublicStorageAccess.GRANTED
+        publicRestricted = access == PublicStorageAccess.RESTRICTED
     }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) scope.launch {
@@ -121,16 +123,7 @@ internal fun WorkspaceScreen(onBack: () -> Unit) {
         }
     }
     val onOpenPublicAccess: () -> Unit = {
-        try {
-            accessLauncher.launch(
-                Intent(
-                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                    Uri.parse("package:${context.packageName}"),
-                ),
-            )
-        } catch (_: android.content.ActivityNotFoundException) {
-            message = WorkspaceMessage(resources.getString(R.string.capability_workspace_failed), isError = true)
-        }
+        requestPublicStorageAccess {}
     }
 
     ScaffoldPage(
@@ -150,10 +143,10 @@ internal fun WorkspaceScreen(onBack: () -> Unit) {
             }
         }
         item(key = "actions") {
-            val publicSummary = if (publicAccess) {
-                stringResource(R.string.capability_workspace_public_granted)
-            } else {
-                stringResource(R.string.capability_workspace_public_summary)
+            val publicSummary = when {
+                publicRestricted -> stringResource(R.string.capability_workspace_public_restricted)
+                publicAccess -> stringResource(R.string.capability_workspace_public_granted)
+                else -> stringResource(R.string.capability_workspace_public_summary)
             }
             Card(
                 modifier = Modifier
