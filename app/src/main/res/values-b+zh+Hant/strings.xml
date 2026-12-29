@@ -1677,6 +1677,7 @@
   <string name="magpie_group_manage">管理</string>
   <string name="magpie_open_web_title">開啟管理頁</string>
   <string name="magpie_open_web_summary">於瀏覽器設定訂閱、路由與用量</string>
+  <string name="magpie_open_web_summary_not_ready">管理頁連接埠 3430 尚未回應</string>
   <string name="magpie_provider_link_title">模型供應商</string>
   <string name="magpie_provider_link_summary_unlinked">一鍵接入本機 Magpie 並同步模型</string>
   <string name="magpie_provider_link_summary_linked">已接入 · %1$d 個模型</string>
@@ -1730,4 +1731,5 @@
   <string name="magpie_err_gateway_not_running">本機 Magpie 閘道未執行，請於 Linux 工具環境 → Magpie 中啟動。</string>
   <string name="permission_all_files_restricted_summary">系統已授予儲存權限，但舊版儲存模式未生效，公共目錄仍被隔離</string>
   <string name="terminal_public_storage_stale">公共目錄授權已變化，重新開啟終端工作階段後生效</string>
+  <string name="terminal_public_storage_stale_action">重新開啟工作階段</string>
 </resources>

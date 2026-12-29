@@ -53,13 +53,16 @@ internal sealed interface AppUpdateResult {
     data object CheckInProgress : AppUpdateResult
 }
 
+/** 移植分支自己的仓库，是两条更新检查路径共用的唯一来源。 */
+private const val REPOSITORY_PATH = "/zhaizzH/Eta"
+private const val TRUSTED_HOST = "github.com"
+
 /**
  * 更新检查的受信来源。[GITHUB] 指向移植分支自己的仓库；单元测试用同一结构指向本地受控服务。
  */
 internal data class AppUpdateSource(
     val apiUrl: String,
     val webLatestUrl: String,
-    val releasePageUrl: String,
     val trustedHost: String,
     val repositoryPath: String,
     /** 生产来源只接受 HTTPS 默认端口，避免跳转被降级。 */
@@ -67,11 +70,10 @@ internal data class AppUpdateSource(
 ) {
     companion object {
         val GITHUB = AppUpdateSource(
-            apiUrl = "https://api.github.com/repos/zhaizzH/Eta/releases/latest",
-            webLatestUrl = "https://github.com/zhaizzH/Eta/releases/latest",
-            releasePageUrl = "https://github.com/zhaizzH/Eta/releases",
-            trustedHost = "github.com",
-            repositoryPath = "/zhaizzH/Eta",
+            apiUrl = "https://api.github.com/repos$REPOSITORY_PATH/releases/latest",
+            webLatestUrl = "https://$TRUSTED_HOST$REPOSITORY_PATH/releases/latest",
+            trustedHost = TRUSTED_HOST,
+            repositoryPath = REPOSITORY_PATH,
             httpsOnly = true,
         )
     }
@@ -91,7 +93,7 @@ internal data class AppUpdateSource(
 internal object AppUpdateChecker {
 
     /** 两个来源都不可用时，界面仍可提供给用户手动查看的固定发行页入口。 */
-    const val RELEASE_PAGE_URL = "https://github.com/zhaizzH/Eta/releases"
+    const val RELEASE_PAGE_URL = "https://$TRUSTED_HOST$REPOSITORY_PATH/releases"
 
     fun check(currentVersion: String): AppUpdateResult = check(currentVersion, AppUpdateSource.GITHUB, client)
 

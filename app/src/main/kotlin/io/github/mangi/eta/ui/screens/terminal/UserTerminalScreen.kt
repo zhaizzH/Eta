@@ -166,14 +166,24 @@ internal fun UserTerminalScreen(
             onSwitchMode = { onOpenConsole?.invoke() },
         )
         if (state.publicStorageStale) {
-            Text(
-                text = stringResource(R.string.terminal_public_storage_stale),
-                style = MiuixTheme.textStyles.footnote1,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            // 只提示并给出重新打开的动作：已有会话不自动终止，由用户决定何时重建挂载。
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-            )
+                    .padding(horizontal = 16.dp, vertical = 2.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.terminal_public_storage_stale),
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    text = stringResource(R.string.terminal_public_storage_stale_action),
+                    onClick = { store.reopenSessionsForPublicStorage() },
+                )
+            }
         }
         Box(
             modifier = Modifier

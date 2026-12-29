@@ -105,15 +105,27 @@ object PlatformCompat {
         context: Context,
         canRequestAgain: Boolean = false,
     ): PublicStorageAccess {
+        // 版本分流只做一次：API 30 起不查旧版运行时权限，API 29 也不去问只有 30 起才有的接口。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            return resolvePublicStorageAccess(
+                sdkInt = Build.VERSION.SDK_INT,
+                runtimeGranted = false,
+                legacyStorageActive = true,
+                publicStorageReadable = true,
+                allFilesManager = allFilesManager(),
+                canRequestAgain = canRequestAgain,
+            )
+        }
         val runtimeGranted = LEGACY_STORAGE_PERMISSIONS.all { permission ->
             context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
         }
+        // 没给权限时结论已经确定，不再探测旧版存储模式与目录可读性，省掉一次页面上的磁盘判断。
         return resolvePublicStorageAccess(
             sdkInt = Build.VERSION.SDK_INT,
             runtimeGranted = runtimeGranted,
-            legacyStorageActive = legacyStorageActive(),
-            publicStorageReadable = publicStorageReadable(),
-            allFilesManager = allFilesManager(),
+            legacyStorageActive = !runtimeGranted || legacyStorageActive(),
+            publicStorageReadable = !runtimeGranted || publicStorageReadable(),
+            allFilesManager = false,
             canRequestAgain = canRequestAgain,
         )
     }

@@ -88,6 +88,33 @@ internal fun magpieStartDecision(snapshot: MagpieHostSnapshot): MagpieStartDecis
     else -> MagpieStartDecision.START
 }
 
+/** 启动后等待网关就绪的结果：探测耗尽仍无响应与进程提前退出分开，二者都不算启动成功。 */
+internal enum class MagpieStartReadiness { READY, EXITED_EARLY, NOT_READY }
+
+/**
+ * 启动后的就绪等待：以网关模型列表探测成功为唯一就绪依据。
+ * 探测耗尽但进程还在时报未就绪（界面保留停止入口），进程已退出则单独回报。
+ * 等待用 [delay]，协程被取消时取消异常照常向上传播，不会被这里吞掉。
+ */
+internal suspend fun awaitMagpieStartReadiness(
+    attempts: Int,
+    intervalMs: Long,
+    probeGateway: () -> Boolean,
+    stillRunning: () -> Boolean,
+): MagpieStartReadiness {
+    repeat(attempts) {
+        if (probeGateway()) return MagpieStartReadiness.READY
+        if (!stillRunning()) return MagpieStartReadiness.EXITED_EARLY
+        if (it < attempts - 1) delay(intervalMs)
+    }
+    return MagpieStartReadiness.NOT_READY
+}
+
+/** 管理页入口只在端口真的应答、且确有运行中实例时开放，避免打开一个连接被拒的页面。 */
+internal fun magpieWebUiAvailable(snapshot: MagpieHostSnapshot): Boolean =
+    snapshot.webUiReachable &&
+        (snapshot.runState == MagpieRunState.RUNNING_MANAGED || snapshot.runState == MagpieRunState.RUNNING_EXTERNAL)
+
 internal sealed interface MagpieActionResult {
     data object Success : MagpieActionResult
     data class Failed(val code: String, val message: String? = null) : MagpieActionResult
@@ -220,27 +247,33 @@ internal object MagpieGatewayHost {
             }
 
             // 就绪以网关模型列表探测成功为准；探测耗尽但进程仍在时只能报未就绪，不能报成功。
-            repeat(STARTUP_PROBE_ATTEMPTS) {
-                if (probeGatewayReachable()) {
+            val readiness = awaitMagpieStartReadiness(
+                attempts = STARTUP_PROBE_ATTEMPTS,
+                intervalMs = STARTUP_PROBE_INTERVAL_MS,
+                probeGateway = ::probeGatewayReachable,
+                stillRunning = { supervisor(app).list().any { it.task.id == task.id && it.running } },
+            )
+            when (readiness) {
+                MagpieStartReadiness.READY -> {
                     AndroidAgentLogger.info(
                         "Magpie host action=start outcome=ready distribution=${current.distribution.wireName} backend=${current.backend.wireName}",
                     )
                     refresh(app)
-                    return@withContext MagpieActionResult.Success
+                    MagpieActionResult.Success
                 }
-                val stillAlive = supervisor(app).list().any { it.task.id == task.id && it.running }
-                if (!stillAlive) {
+                MagpieStartReadiness.EXITED_EARLY -> {
                     AndroidAgentLogger.warn("Magpie host action=start outcome=exited_early")
                     refresh(app)
-                    return@withContext MagpieActionResult.Failed("EXITED_EARLY")
+                    MagpieActionResult.Failed("EXITED_EARLY")
                 }
-                delay(STARTUP_PROBE_INTERVAL_MS)
+                MagpieStartReadiness.NOT_READY -> {
+                    AndroidAgentLogger.warn(
+                        "Magpie host action=start outcome=not_ready distribution=${current.distribution.wireName} backend=${current.backend.wireName}",
+                    )
+                    refresh(app)
+                    MagpieActionResult.Failed(START_NOT_READY)
+                }
             }
-            AndroidAgentLogger.warn(
-                "Magpie host action=start outcome=not_ready distribution=${current.distribution.wireName} backend=${current.backend.wireName}",
-            )
-            refresh(app)
-            MagpieActionResult.Failed(START_NOT_READY)
         }
     }
 

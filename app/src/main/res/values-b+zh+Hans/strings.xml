@@ -1780,6 +1780,7 @@
   <string name="magpie_group_manage">管理</string>
   <string name="magpie_open_web_title">打开管理页</string>
   <string name="magpie_open_web_summary">在浏览器中配置订阅、路由与用量</string>
+  <string name="magpie_open_web_summary_not_ready">管理页端口 3430 尚未应答</string>
   <string name="magpie_provider_link_title">模型提供商</string>
   <string name="magpie_provider_link_summary_unlinked">一键接入本机 Magpie 并同步模型</string>
   <string name="magpie_provider_link_summary_linked">已接入 · %1$d 个模型</string>
@@ -1833,4 +1834,5 @@
   <string name="magpie_err_gateway_not_running">本机 Magpie 网关未运行，请在 Linux 工具环境 → Magpie 中启动。</string>
   <string name="permission_all_files_restricted_summary">系统已授予存储权限，但旧版存储模式未生效，公共目录仍被隔离</string>
   <string name="terminal_public_storage_stale">公共目录授权已变化，重新打开终端会话后生效</string>
+  <string name="terminal_public_storage_stale_action">重新打开会话</string>
 </resources>

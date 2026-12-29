@@ -46,7 +46,6 @@ import io.github.mangi.eta.data.model.enabledModel
 import io.github.mangi.eta.data.provider.BuiltinProviders
 import io.github.mangi.eta.data.repository.ProviderRepository
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
-import io.github.mangi.eta.data.update.AppLatestRelease
 import io.github.mangi.eta.data.update.AppUpdateChecker
 import io.github.mangi.eta.data.update.AppUpdateFailure
 import io.github.mangi.eta.data.update.AppUpdateResult
@@ -143,12 +142,12 @@ private fun SettingsPageContent(
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
     }
     var checkingUpdate by remember { mutableStateOf(false) }
-    var availableUpdate by remember { mutableStateOf<AppLatestRelease?>(null) }
-    var retainedUpdate by remember { mutableStateOf<AppLatestRelease?>(null) }
-    if (availableUpdate != null) retainedUpdate = availableUpdate
-    var updateFailure by remember { mutableStateOf<AppUpdateResult.Failed?>(null) }
-    var retainedFailure by remember { mutableStateOf<AppUpdateResult.Failed?>(null) }
-    if (updateFailure != null) retainedFailure = updateFailure
+    // 有更新与检查失败两种对话框共用一份结果状态与保留值：关闭动画期间仍需渲染最后一次内容。
+    var updateOutcome by remember { mutableStateOf<AppUpdateResult?>(null) }
+    var retainedOutcome by remember { mutableStateOf<AppUpdateResult?>(null) }
+    if (updateOutcome != null) retainedOutcome = updateOutcome
+    val dismissUpdateOutcome: () -> Unit = { updateOutcome = null }
+    val onUpdateOutcomeDismissFinished: () -> Unit = { if (updateOutcome == null) retainedOutcome = null }
     val checkForUpdate: () -> Unit = {
         if (!checkingUpdate) {
             checkingUpdate = true
@@ -161,10 +160,6 @@ private fun SettingsPageContent(
                 when (result) {
                     // 已有检查在跑，保持加载态由先发起的检查收尾。
                     AppUpdateResult.CheckInProgress -> Unit
-                    is AppUpdateResult.UpdateAvailable -> {
-                        checkingUpdate = false
-                        availableUpdate = result.release
-                    }
                     is AppUpdateResult.UpToDate -> {
                         checkingUpdate = false
                         Toast.makeText(
@@ -173,9 +168,9 @@ private fun SettingsPageContent(
                             Toast.LENGTH_SHORT,
                         ).show()
                     }
-                    is AppUpdateResult.Failed -> {
+                    is AppUpdateResult.UpdateAvailable, is AppUpdateResult.Failed -> {
                         checkingUpdate = false
-                        updateFailure = result
+                        updateOutcome = result
                     }
                 }
             }
@@ -451,36 +446,37 @@ private fun SettingsPageContent(
         title = stringResource(R.string.ui_set_up_7debf9),
         onBack = onBack,
         overlay = {
-            val activeUpdate = availableUpdate ?: retainedUpdate
+            val activeOutcome = updateOutcome ?: retainedOutcome
+            val activeUpdate = activeOutcome as? AppUpdateResult.UpdateAvailable
             GlassDialog(
-                show = availableUpdate != null,
+                show = updateOutcome is AppUpdateResult.UpdateAvailable,
                 backdrop = currentGlassOverlayBackdrop(),
                 title = stringResource(R.string.ui_update_available_title),
                 summary = activeUpdate?.let { update ->
-                    stringResource(R.string.ui_update_available_message, update.version, appVersionName)
+                    stringResource(R.string.ui_update_available_message, update.release.version, appVersionName)
                 },
-                onDismissRequest = { availableUpdate = null },
-                onDismissFinished = { if (availableUpdate == null) retainedUpdate = null },
+                onDismissRequest = dismissUpdateOutcome,
+                onDismissFinished = onUpdateOutcomeDismissFinished,
             ) {
                 DialogActions(
                     confirmText = stringResource(R.string.ui_update_go_download),
                     confirmEnabled = activeUpdate != null,
-                    onCancel = { availableUpdate = null },
+                    onCancel = dismissUpdateOutcome,
                     onConfirm = {
-                        val target = activeUpdate
-                        availableUpdate = null
+                        val target = activeUpdate?.release
+                        dismissUpdateOutcome()
                         if (target != null) openUrl(target.url)
                     },
                 )
             }
-            val activeFailure = updateFailure ?: retainedFailure
+            val activeFailure = activeOutcome as? AppUpdateResult.Failed
             GlassDialog(
-                show = updateFailure != null,
+                show = updateOutcome is AppUpdateResult.Failed,
                 backdrop = currentGlassOverlayBackdrop(),
                 title = stringResource(R.string.ui_update_check_failed),
                 summary = activeFailure?.let { appUpdateFailureSummary(it) },
-                onDismissRequest = { updateFailure = null },
-                onDismissFinished = { if (updateFailure == null) retainedFailure = null },
+                onDismissRequest = dismissUpdateOutcome,
+                onDismissFinished = onUpdateOutcomeDismissFinished,
             ) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
@@ -488,7 +484,7 @@ private fun SettingsPageContent(
                 ) {
                     GlassDialogButton(
                         onClick = {
-                            updateFailure = null
+                            dismissUpdateOutcome()
                             openUrl(AppUpdateChecker.RELEASE_PAGE_URL)
                         },
                         role = GlassDialogButtonRole.Normal,
@@ -504,9 +500,9 @@ private fun SettingsPageContent(
                     DialogActions(
                         confirmText = stringResource(R.string.action_retry),
                         confirmEnabled = activeFailure != null,
-                        onCancel = { updateFailure = null },
+                        onCancel = dismissUpdateOutcome,
                         onConfirm = {
-                            updateFailure = null
+                            dismissUpdateOutcome()
                             checkForUpdate()
                         },
                     )

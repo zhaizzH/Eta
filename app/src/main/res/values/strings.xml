@@ -1804,6 +1804,7 @@
   <string name="magpie_group_manage">Management</string>
   <string name="magpie_open_web_title">Open Web UI</string>
   <string name="magpie_open_web_summary">Configure subscriptions, routing, and usage in browser</string>
+  <string name="magpie_open_web_summary_not_ready">Management page is not answering on port 3430 yet</string>
   <string name="magpie_provider_link_title">Eta Model Provider</string>
   <string name="magpie_provider_link_summary_unlinked">Connect local Magpie and sync models</string>
   <string name="magpie_provider_link_summary_linked">Connected · %1$d models</string>
@@ -1857,4 +1858,5 @@
   <string name="magpie_err_gateway_not_running">Local Magpie gateway is not running. Start it in Linux environment → Magpie.</string>
   <string name="permission_all_files_restricted_summary">Storage permission granted, but legacy storage is not in effect, so public directories stay isolated</string>
   <string name="terminal_public_storage_stale">Public directory access changed. Reopen the terminal sessions to apply the new mounts.</string>
+  <string name="terminal_public_storage_stale_action">Reopen sessions</string>
 </resources>

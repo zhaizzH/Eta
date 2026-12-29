@@ -424,7 +424,6 @@ class AppUpdateCheckerTest {
     private fun testSource(baseUrl: String, httpsOnly: Boolean = false) = AppUpdateSource(
         apiUrl = "$baseUrl$API_PATH",
         webLatestUrl = "$baseUrl/zhaizzH/Eta/releases/latest",
-        releasePageUrl = "$baseUrl/zhaizzH/Eta/releases",
         trustedHost = "127.0.0.1",
         repositoryPath = "/zhaizzH/Eta",
         httpsOnly = httpsOnly,

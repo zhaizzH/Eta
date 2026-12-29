@@ -1,6 +1,7 @@
 package io.github.mangi.eta.ui.state
 
 import io.github.mangi.eta.agent.terminal.TerminalEnvironment
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -48,5 +49,36 @@ class UserTerminalStorageStalenessTest {
             ),
         )
         assertFalse(sessionsNeedReopenForPublicStorage(emptyList(), publicStorageGranted = false))
+    }
+
+    @Test
+    fun manualReopenTargetsOnlySessionsOpenedUnderTheOtherGrant() {
+        val staleGrant = TerminalSessionUi(
+            id = "session-granted",
+            environment = TerminalEnvironment.DEBIAN,
+            cwd = "/workspace",
+            publicStorageGranted = true,
+        )
+        val alreadyCurrent = TerminalSessionUi(
+            id = "session-revoked",
+            environment = TerminalEnvironment.DEBIAN,
+            cwd = "/workspace",
+            publicStorageGranted = false,
+        )
+        val exited = TerminalSessionUi(
+            id = "session-exited",
+            environment = TerminalEnvironment.DEBIAN,
+            cwd = "/workspace",
+            alive = false,
+            publicStorageGranted = true,
+        )
+
+        val targets = sessionsNeedingReopenForPublicStorage(
+            listOf(staleGrant, alreadyCurrent, exited),
+            publicStorageGranted = false,
+        )
+
+        // 用户手动重开时只重建挂载已过期的会话，授权一致的会话与已退出会话不受影响。
+        assertEquals(listOf("session-granted"), targets.map { it.id })
     }
 }

@@ -337,23 +337,43 @@ internal class DetachedTaskSupervisor(
             appendLine(stopHelperFunctions())
             appendLine("eta_root=${task.pid}")
             appendLine("eta_proof=$proof")
-            appendLine("eta_targets=\$(eta_collect_targets \"\$eta_root\" \"\$eta_proof\")")
-            appendLine("if [ -n \"\$eta_targets\" ]; then")
-            if (allowGroupSignal) {
-                appendLine("  if [ \"\$(eta_process_group \"\$eta_root\")\" = \"\$eta_root\" ]; then kill -TERM -\"\$eta_root\" 2>/dev/null; fi")
-            }
-            appendLine("  for eta_target in \$eta_targets; do kill -TERM \"\$eta_target\" 2>/dev/null; done")
-            appendLine("  sleep 1")
-            if (allowGroupSignal) {
-                appendLine("  if [ \"\$(eta_process_group \"\$eta_root\")\" = \"\$eta_root\" ]; then kill -9 -\"\$eta_root\" 2>/dev/null; fi")
-            }
+            appendLine("eta_group=${if (allowGroupSignal) 1 else 0}")
+            // 先核对根 PID 是否仍属于本任务：复用该 PID 的外来进程绝不接收信号，包括按组信号。
+            appendLine("eta_owner=\$(eta_ownership \"\$eta_root\" \"\$eta_proof\")")
+            // 存活但读不出归属时不能假报停止，也不能删除记录，交回调用方保留停止入口。
+            appendLine("[ \"\$eta_owner\" = unknown ] && exit 82")
+            appendLine("eta_targets=")
+            appendLine("if [ \"\$eta_owner\" = ours ]; then")
+            appendLine("  eta_targets=\" \$eta_root \$(eta_tree_pids \"\$eta_root\")\"")
+            appendLine("fi")
+            // 候选集只扫一次 /proc：仅按本次任务的随机 token 收集，之后逐个信号前都重新核对归属。
+            appendLine("for eta_cand in \$(eta_owned_pids \"\$eta_proof\"); do")
+            appendLine("  case \"\$eta_targets \" in *\" \$eta_cand \"*) continue ;; esac")
+            appendLine("  eta_targets=\"\$eta_targets \$eta_cand\"")
+            appendLine("done")
+            // 组信号额外要求根进程此刻仍是本任务的组首，PID 被复用后拿不到这一条。
+            appendLine("eta_group_owned() { [ \"\$eta_group\" = 1 ] && [ \"\$(eta_process_group \"\$eta_root\")\" = \"\$eta_root\" ] && eta_owned \"\$eta_root\" \"\$eta_proof\"; }")
+            appendLine("eta_signal() {")
+            appendLine("  if eta_group_owned; then kill -\$1 \"-\$eta_root\" 2>/dev/null; fi")
             appendLine("  for eta_target in \$eta_targets; do")
-            appendLine("    eta_pid_alive \"\$eta_target\" && kill -9 \"\$eta_target\" 2>/dev/null")
+            appendLine("    eta_owned \"\$eta_target\" \"\$eta_proof\" && kill -\$1 \"\$eta_target\" 2>/dev/null")
             appendLine("  done")
+            appendLine("}")
+            appendLine("eta_survivors() {")
+            appendLine("  for eta_target in \$eta_targets; do")
+            appendLine("    eta_owned \"\$eta_target\" \"\$eta_proof\" && printf '%s\\n' \"\$eta_target\"")
+            appendLine("  done")
+            appendLine("}")
+            appendLine("if [ -n \"\$eta_targets\" ]; then")
+            appendLine("  eta_signal TERM")
+            appendLine("  sleep 1")
+            appendLine("  eta_signal KILL")
             appendLine("  sleep 0.1")
-            appendLine("  for eta_target in \$(eta_collect_targets \"\$eta_root\" \"\$eta_proof\"); do kill -9 \"\$eta_target\" 2>/dev/null; done")
-            appendLine("  sleep 0.1")
-            appendLine("  [ -z \"\$(eta_collect_targets \"\$eta_root\" \"\$eta_proof\")\" ] || exit 81")
+            appendLine("  if [ -n \"\$(eta_survivors)\" ]; then")
+            appendLine("    eta_signal KILL")
+            appendLine("    sleep 0.1")
+            appendLine("    [ -z \"\$(eta_survivors)\" ] || exit 81")
+            appendLine("  fi")
             appendLine("fi")
             if (removeFiles) append("rm -f ${shellQuote(hostDaemonPath(task, task.logPath))} ${shellQuote(hostDaemonPath(task, task.logPath.removeSuffix(".log") + ".pid"))} ${shellQuote(hostDaemonPath(task, task.logPath.removeSuffix(".log") + ".exit"))}")
         }
@@ -363,6 +383,11 @@ internal class DetachedTaskSupervisor(
             command = stopScript,
             timeoutSeconds = 10,
         )
+        if (result.exitCode != 0) {
+            logger.warn(
+                "Agent terminal daemon action=stop outcome=failed taskId=${task.id} exitCode=${result.exitCode}"
+            )
+        }
         return result.exitCode == 0
     }
 
@@ -396,8 +421,9 @@ internal class DetachedTaskSupervisor(
             "}"
 
     /**
-     * 停止阶段的进程归属与树形回收。先按归属标记确认本任务，再沿父子关系收整棵子树，
-     * 最后按本次任务的随机 token 兜底回收已脱离父进程的残留；不向未经确认的 PID 或进程组发信号。
+     * 停止阶段的进程归属与树形回收。先用单个 PID 的归属标记确认根进程属于本任务，
+     * 再沿父子关系收整棵子树，并按本次任务的随机 token 兜底回收已脱离父进程的残留。
+     * 发信号前的每一步都以 /proc/<pid>/environ 的标记为准，PID 被复用时不会误伤外来进程。
      */
     private fun stopHelperFunctions(): String = """
         ${aliveCheckFunction()}
@@ -407,21 +433,25 @@ internal class DetachedTaskSupervisor(
           IFS= read -r eta_stat_line < "${'$'}eta_stat_file" || return 1
           printf '%s\n' "${'$'}{eta_stat_line##*) }"
         }
-        eta_pid_alive() {
-          if [ -d /proc ]; then
-            eta_state=${'$'}(eta_stat_tail "${'$'}1") || return 1
-            eta_state=${'$'}{eta_state%% *}
-            [ -n "${'$'}eta_state" ] && [ "${'$'}eta_state" != Z ] && [ "${'$'}eta_state" != X ]
-          else
-            kill -0 "${'$'}1" 2>/dev/null
-          fi
-        }
         eta_process_group() {
           eta_group=${'$'}(eta_stat_tail "${'$'}1") || return 1
           set -- ${'$'}eta_group
           printf '%s\n' "${'$'}3"
         }
         ${ownedPidsFunction()}
+        eta_owned() {
+          [ -r "/proc/${'$'}1/environ" ] || return 1
+          tr '\000' '\n' < "/proc/${'$'}1/environ" 2>/dev/null | grep -Fqx "${'$'}2"
+        }
+        eta_ownership() {
+          if [ ! -d /proc ]; then
+            if kill -0 "${'$'}1" 2>/dev/null; then printf 'unknown\n'; else printf 'dead\n'; fi
+            return 0
+          fi
+          [ -e "/proc/${'$'}1" ] || { printf 'dead\n'; return 0; }
+          [ -r "/proc/${'$'}1/environ" ] || { printf 'unknown\n'; return 0; }
+          if eta_owned "${'$'}1" "${'$'}2"; then printf 'ours\n'; else printf 'foreign\n'; fi
+        }
         eta_children_of() {
           eta_parent=${'$'}1
           for eta_child_stat in /proc/[0-9]*/stat; do
@@ -434,27 +464,21 @@ internal class DetachedTaskSupervisor(
             printf '%s\n' "${'$'}eta_child_pid"
           done
         }
-        eta_collect_targets() {
+        eta_tree_pids() {
           eta_found=
-          if eta_alive "${'$'}1" "${'$'}2"; then
-            eta_found=" ${'$'}1"
-            eta_queue=" ${'$'}1"
-            while [ -n "${'$'}eta_queue" ]; do
-              eta_next=
-              for eta_node in ${'$'}eta_queue; do
-                for eta_child in ${'$'}(eta_children_of "${'$'}eta_node"); do
-                  eta_found="${'$'}eta_found ${'$'}eta_child"
-                  eta_next="${'$'}eta_next ${'$'}eta_child"
-                done
+          eta_queue=" ${'$'}1"
+          while [ -n "${'$'}eta_queue" ]; do
+            eta_next=
+            for eta_node in ${'$'}eta_queue; do
+              for eta_child in ${'$'}(eta_children_of "${'$'}eta_node"); do
+                case "${'$'}eta_found " in
+                  *" ${'$'}eta_child "*) continue ;;
+                esac
+                eta_found="${'$'}eta_found ${'$'}eta_child"
+                eta_next="${'$'}eta_next ${'$'}eta_child"
               done
-              eta_queue=${'$'}eta_next
             done
-          fi
-          for eta_owned in ${'$'}(eta_owned_pids "${'$'}2"); do
-            case "${'$'}eta_found " in
-              *" ${'$'}eta_owned "*) continue ;;
-            esac
-            eta_found="${'$'}eta_found ${'$'}eta_owned"
+            eta_queue=${'$'}eta_next
           done
           printf '%s\n' "${'$'}eta_found}"
         }
@@ -514,7 +538,6 @@ internal class DetachedTaskSupervisor(
                 ProcessBuilder("sh", "-c", launcher.command).apply {
                     environment()[ETA_PROCESS_OWNER_ENV] = token
                     if (environment == TerminalEnvironment.ANDROID) environment()["HOME"] = workspace
-                    redirectInput(File("/dev/null"))
                     redirectOutput(logFile)
                     redirectErrorStream(true)
                 }.start()
@@ -522,6 +545,8 @@ internal class DetachedTaskSupervisor(
                 releaseUserLease(lease)
                 return@synchronized DaemonStartResult.Failed("PROCESS_START_FAILED", "无法启动后台任务")
             }
+            // 守护任务不读 stdin：立即关闭管道让它读到 EOF，等价于 /dev/null 且不依赖该路径存在。
+            runCatching { process.outputStream.close() }
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
             while (pidFile.length() == 0L && process.isAlive && System.nanoTime() < deadline) Thread.sleep(10)
             val pid = if (pidFile.isFile) pidFile.readText().trim().toLongOrNull() else null

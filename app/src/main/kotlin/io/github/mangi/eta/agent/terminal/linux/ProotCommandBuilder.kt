@@ -93,14 +93,25 @@ internal object ProotCommandBuilder {
     }
 
     internal fun permittedSharedSource(path: String, publicStorageGranted: Boolean): Boolean {
-        // 路径受限判定用于每次挂载与路径换算；无法解析符号链接时退回词法路径，不让授权判断抛异常。
+        // 路径受限判定用于每次挂载与路径换算；词法路径与符号链接解析结果都要过一遍：
+        // 只要其中一种形式指向公共存储就按未授权处理，解析失败或宿主差异不能让路径被放行。
         val file = File(path)
-        val canonical = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
-        val publicPath = canonical == "/sdcard" || canonical.startsWith("/sdcard/") ||
-            canonical == "/storage" || canonical.startsWith("/storage/") ||
-            canonical == "/mnt/media_rw" || canonical.startsWith("/mnt/media_rw/") ||
-            canonical.startsWith("/mnt/runtime/") || canonical.startsWith("/mnt/user/")
+        val candidates = buildList {
+            add(file.path)
+            add(file.absolutePath)
+            runCatching { file.canonicalPath }.getOrNull()?.let(::add)
+        }
+        val publicPath = candidates.any(::isPublicStoragePath)
         return !publicPath || publicStorageGranted
+    }
+
+    /** 公共存储及其别名（/sdcard、/storage、/mnt/media_rw 等）的宿主路径前缀。 */
+    private fun isPublicStoragePath(path: String): Boolean {
+        val normalized = path.replace('\\', '/')
+        return normalized == "/sdcard" || normalized.startsWith("/sdcard/") ||
+            normalized == "/storage" || normalized.startsWith("/storage/") ||
+            normalized == "/mnt/media_rw" || normalized.startsWith("/mnt/media_rw/") ||
+            normalized.startsWith("/mnt/runtime/") || normalized.startsWith("/mnt/user/")
     }
 
 }

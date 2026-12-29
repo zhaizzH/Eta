@@ -36,7 +36,7 @@ class DetachedTaskSupervisorTest {
     fun tearDown() {
         // 兜底清理测试残留的 detached 进程（正常路径 stop 已经杀掉）。
         supervisors.flatMap { it.list() }.forEach { status ->
-            ProcessHandle.of(status.task.pid).ifPresent { it.destroyForcibly() }
+            signal(status.task.pid, "-9")
         }
     }
 
@@ -46,7 +46,7 @@ class DetachedTaskSupervisorTest {
         val task = startSleepingDaemon(supervisor)
 
         assertEquals("setsid -w 可用时应保留独立会话隔离", true, task.isolatedGroup)
-        assertTrue(ProcessHandle.of(task.pid).map { it.isAlive }.orElse(false))
+        assertTrue(processAlive(task.pid))
 
         assertTrue(supervisor.stop(task.id))
         assertTrue("停止后托管进程必须退出", awaitGone(task.pid))
@@ -61,7 +61,7 @@ class DetachedTaskSupervisorTest {
         val task = startSleepingDaemon(supervisor)
 
         assertEquals("不支持 -w 时应退回宿主 shell，而不是带参数撞墙", false, task.isolatedGroup)
-        assertTrue("目标命令必须真的跑起来", ProcessHandle.of(task.pid).map { it.isAlive }.orElse(false))
+        assertTrue("目标命令必须真的跑起来", processAlive(task.pid))
         assertEquals(1, supervisor.list().count { it.task.id == task.id && it.running })
 
         assertTrue("回退路径同样必须能停止", supervisor.stop(task.id))
@@ -75,12 +75,66 @@ class DetachedTaskSupervisorTest {
         val task = startSleepingDaemon(supervisor)
 
         assertEquals(false, task.isolatedGroup)
-        assertTrue(ProcessHandle.of(task.pid).map { it.isAlive }.orElse(false))
+        assertTrue(processAlive(task.pid))
         assertEquals(1, supervisor.list().size)
 
         assertTrue(supervisor.stop(task.id))
         assertTrue(awaitGone(task.pid))
         assertTrue(supervisor.list().isEmpty())
+    }
+
+    @Test
+    fun stopReapsOwnedLeftoversButNeverSignalsAProcessReusingTheRootPid() {
+        // PID 复用防护依赖 /proc/<pid>/environ 的 token 校验，无 /proc 的宿主没有可校验通道。
+        assumeTrue("/proc is required for ownership verification", File("/proc").isDirectory)
+        val supervisor = newSupervisor()
+        val token = "reused-root-pid-token-0001"
+        val leftoverPidFile = File(temporaryFolder.root, "leftover.pid")
+        // 记录里的根 PID 被外部实例复用；它自成一个进程组，按组发信号会把无关进程一起打死。
+        val foreignScript = "set -m; sleep 30 & echo \$!"
+        val foreign = ProcessBuilder("sh", "-c", foreignScript).start()
+        val foreignPid = foreign.inputStream.bufferedReader().use { reader ->
+            reader.readLine()?.trim()?.toLongOrNull()
+        } ?: -1L
+        val leftover = ProcessBuilder(
+            "sh",
+            "-c",
+            "echo \$\$ > ${shellQuote(leftoverPidFile.absolutePath)}; exec sleep 30",
+        ).apply { environment()[ETA_PROCESS_OWNER_ENV] = token }.start()
+        try {
+            assumeTrue(
+                "宿主未给后台作业单独建进程组，无法复现根 PID 被复用的组信号场景",
+                foreignPid > 1 && processGroupOf(foreignPid) == foreignPid,
+            )
+            val leftoverPid = awaitFileLong(leftoverPidFile)
+            assertTrue("残留进程应已启动", leftoverPid > 1)
+            writeRecord(pid = foreignPid, token = token, isolatedGroup = true)
+
+            assertTrue(supervisor.stop("dm_stale01"))
+
+            assertTrue("携带本任务标记的残留必须被回收", awaitGone(leftoverPid))
+            assertTrue("复用根 PID 的外部实例不得被按组误杀", processAlive(foreignPid))
+            assertTrue(supervisor.list().isEmpty())
+        } finally {
+            leftover.destroyForcibly()
+            signal(foreignPid, "-9")
+        }
+    }
+
+    @Test
+    fun stopKeepsRecordWhenLiveRootOwnershipIsUnreadable() {
+        assumeTrue("/proc is required for ownership verification", File("/proc").isDirectory)
+        // 归属不可读的对照组：以 root 或同 UID 运行时 /proc/1/environ 可读，无法复现场景。
+        val unreadable = File("/proc/1/environ")
+        assumeTrue(
+            "/proc/1/environ 可读，无法验证归属不可读的场景",
+            unreadable.exists() && !unreadable.canRead(),
+        )
+        val supervisor = newSupervisor()
+        writeRecord(pid = 1L, token = "unreadable-owner-token")
+
+        assertFalse("读不到归属时不得假报停止", supervisor.stop("dm_stale01"))
+        assertTrue("读不到归属时不得删除记录", supervisor.list().any { it.task.id == "dm_stale01" })
     }
 
     @Test
@@ -114,7 +168,7 @@ class DetachedTaskSupervisorTest {
 
         assertNotEquals(first.id, second.id)
         assertEquals(1, supervisor.list().size)
-        assertTrue(ProcessHandle.of(second.pid).map { it.isAlive }.orElse(false))
+        assertTrue(processAlive(second.pid))
         assertTrue(supervisor.stop(second.id))
         assertTrue(awaitGone(second.pid))
     }
@@ -211,10 +265,42 @@ class DetachedTaskSupervisorTest {
     private fun awaitGone(pid: Long, timeoutMs: Long = 10_000): Boolean {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
-            if (ProcessHandle.of(pid).map { !it.isAlive }.orElse(true)) return true
+            if (!processAlive(pid)) return true
             Thread.sleep(100)
         }
         return false
+    }
+
+    /**
+     * Android 10 的 app_process 没有 ProcessHandle，测试统一用 `kill -0` 判断存活：
+     * 它与设备上停止逻辑使用的信号语义一致，也覆盖了僵尸进程之外的“已退出”。
+     */
+    private fun processAlive(pid: Long): Boolean {
+        if (pid <= 1) return false
+        return runCatching {
+            val process = ProcessBuilder("kill", "-0", pid.toString()).redirectErrorStream(true).start()
+            process.inputStream.use { it.readBytes() }
+            process.waitFor(5, java.util.concurrent.TimeUnit.SECONDS) && process.exitValue() == 0
+        }.getOrDefault(false)
+    }
+
+    /** 进程组号：与生产侧 eta_process_group 同算法，取 /proc/<pid>/stat 的第 5 个字段。 */
+    private fun processGroupOf(pid: Long): Long? = runCatching {
+        val script = "IFS= read -r eta_line < /proc/$pid/stat || exit 1; " +
+            "eta_rest=\${eta_line##*) }; set -- \$eta_rest; printf '%s\\n' \"\$3\""
+        val process = ProcessBuilder("sh", "-c", script).redirectErrorStream(true).start()
+        val text = process.inputStream.bufferedReader().use { it.readText() }
+        process.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)
+        text.trim().toLongOrNull()
+    }.getOrNull()
+
+    private fun signal(pid: Long, signal: String) {
+        if (pid <= 1) return
+        runCatching {
+            val process = ProcessBuilder("kill", signal, pid.toString()).redirectErrorStream(true).start()
+            process.inputStream.use { it.readBytes() }
+            process.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)
+        }
     }
 
     private fun awaitFileLong(file: File, timeoutMs: Long = 10_000): Long {
@@ -309,7 +395,7 @@ class DetachedTaskSupervisorTest {
         val task = (result as DaemonStartResult.Started).task
 
         // start 返回后宿主进程仍被托管；任务不依赖前台命令会话。
-        assertTrue(ProcessHandle.of(task.pid).map { it.isAlive }.orElse(false))
+        assertTrue(processAlive(task.pid))
 
         val statuses = supervisor.list()
         assertEquals(1, statuses.size)
@@ -408,12 +494,23 @@ class DetachedTaskSupervisorTest {
         // PID 复用防护依赖 /proc/<pid>/environ 的 token 校验，无 /proc 的宿主上没有可校验通道。
         assumeTrue("/proc is required for token verification", File("/proc").isDirectory)
         val supervisor = newSupervisor()
-        val self = ProcessHandle.current()
-        writeRecord(pid = self.pid(), token = "stale-token")
+        val pidFile = File(temporaryFolder.root, "mismatched.pid")
+        val foreign = ProcessBuilder(
+            "sh",
+            "-c",
+            "echo \$\$ > ${shellQuote(pidFile.absolutePath)}; exec sleep 30",
+        ).start()
+        try {
+            val foreignPid = awaitFileLong(pidFile)
+            assertTrue("外部进程应已启动", foreignPid > 1)
+            writeRecord(pid = foreignPid, token = "stale-token")
 
-        assertTrue(supervisor.stop("dm_stale01"))
-        assertTrue("own process must survive the mismatched-token stop", self.isAlive)
-        assertTrue(supervisor.list().isEmpty())
+            assertTrue(supervisor.stop("dm_stale01"))
+            assertTrue("外部进程必须在不匹配的 token 下存活", processAlive(foreignPid))
+            assertTrue(supervisor.list().isEmpty())
+        } finally {
+            foreign.destroyForcibly()
+        }
     }
 
     @Test
@@ -450,7 +547,7 @@ class DetachedTaskSupervisorTest {
         )
     }
 
-    private fun writeRecord(pid: Long, token: String) {
+    private fun writeRecord(pid: Long, token: String, isolatedGroup: Boolean? = null) {
         val records = JSONArray().put(
             JSONObject()
                 .put("id", "dm_stale01")
@@ -462,6 +559,7 @@ class DetachedTaskSupervisorTest {
                 .put("environment", TerminalEnvironment.ANDROID.wireName)
                 .put("log_path", File(temporaryFolder.root, "daemon/dm_stale01.log").absolutePath)
                 .put("started_at", System.currentTimeMillis())
+                .put("isolated_group", isolatedGroup ?: JSONObject.NULL)
         )
         File(temporaryFolder.root, "terminal-daemons.json").writeText(records.toString())
     }

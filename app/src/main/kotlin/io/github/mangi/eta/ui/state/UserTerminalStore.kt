@@ -83,13 +83,19 @@ internal data class UserTerminalUiState(
     val publicStorageStale: Boolean = false,
 )
 
+/** 挂载在会话建立时固定：授权变化后这些存活会话需要重新打开才能生效。 */
+internal fun sessionsNeedingReopenForPublicStorage(
+    sessions: List<TerminalSessionUi>,
+    publicStorageGranted: Boolean,
+): List<TerminalSessionUi> = sessions.filter { session ->
+    session.alive && session.publicStorageGranted != publicStorageGranted
+}
+
 /** 已有存活会话的公共目录挂载是否与当前授权不一致，需要重新打开后生效。 */
 internal fun sessionsNeedReopenForPublicStorage(
     sessions: List<TerminalSessionUi>,
     publicStorageGranted: Boolean,
-): Boolean = sessions.any { session ->
-    session.alive && session.publicStorageGranted != publicStorageGranted
-}
+): Boolean = sessionsNeedingReopenForPublicStorage(sessions, publicStorageGranted).isNotEmpty()
 
 /**
  * 用户手动终端的 App 级状态所有者：把 [UserTerminalController] 的多会话线程模型映射为 Compose 状态。
@@ -218,6 +224,20 @@ internal class UserTerminalStore(
         scope.launch {
             openSessionInternal(environment)
         }
+    }
+
+    /**
+     * 公共目录授权变化后由用户手动触发：按当前授权重开需要刷新的会话，重建公共目录挂载。
+     * 不自动结束任何会话；没有待刷新的会话时只把提示收起。
+     */
+    fun reopenSessionsForPublicStorage() {
+        val granted = TerminalRuntime.publicStorageGranted
+        val stale = sessionsNeedingReopenForPublicStorage(_uiState.value.sessions, granted)
+        if (stale.isEmpty()) {
+            _uiState.update { it.copy(publicStorageStale = false) }
+            return
+        }
+        stale.forEach { restartSession(it.id) }
     }
 
     /** 切换当前会话；块列表、cwd 与运行态随之换绑。 */
