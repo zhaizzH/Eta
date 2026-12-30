@@ -214,6 +214,7 @@ internal fun LocalMagpieScreen(
                         "EXITED_EARLY" -> context.getString(R.string.magpie_msg_start_exited_early)
                         MagpieGatewayHost.START_NOT_READY ->
                             context.getString(R.string.magpie_msg_start_not_ready)
+                        "STARTUP_TIMEOUT" -> context.getString(R.string.magpie_msg_start_timeout)
                         "BACKGROUND_START_NOT_ALLOWED" -> context.getString(R.string.capability_background_failed)
                         "PROCESS_START_FAILED", "DAEMON_START_FAILED" ->
                             context.getString(R.string.magpie_msg_start_launcher_failed)
